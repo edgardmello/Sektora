@@ -36659,49 +36659,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ Modelle · %@ Cache"
+            "value": "%@ Modelle und VMs · %@ Cache"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ models · %@ cache"
+            "value": "%@ models & VMs · %@ cache"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ modelos · %@ caché"
+            "value": "%@ modelos y VM · %@ caché"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ modèles · %@ cache"
+            "value": "%@ modèles et VM · %@ cache"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ modelli · %@ cache"
+            "value": "%@ modelli e VM · %@ cache"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "モデル %@ · キャッシュ %@"
+            "value": "モデルと仮想マシン %@ · キャッシュ %@"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Модели: %@ · кэш: %@"
+            "value": "Модели и ВМ %@ · Кэш %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 个模型 · %@ 缓存"
+            "value": "模型和虚拟机 %@ · 缓存 %@"
           }
         }
       }
@@ -43846,43 +43846,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ werden in den Papierkorb bewegt. Modelle müssen erneut heruntergeladen werden; du kannst sie aus dem Papierkorb wiederherstellen."
+            "value": "%@ werden in den Papierkorb bewegt. Modelle und virtuelle Maschinen musst du eventuell erneut laden. Du kannst sie aus dem Papierkorb wiederherstellen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ will be moved to the Trash. You may need to download models and virtual machines again. You can restore them from the Trash."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ se moverán a la papelera. Los modelos deberán descargarse de nuevo; puedes restaurarlos desde la papelera."
+            "value": "Se moverán %@ a la Papelera. Es posible que tengas que volver a descargar los modelos y las máquinas virtuales. Puedes restaurarlos desde la Papelera."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ seront placés dans la corbeille. Les modèles devront être retéléchargés ; vous pouvez les restaurer depuis la corbeille."
+            "value": "%@ seront placés dans la corbeille. Vous devrez peut-être télécharger à nouveau les modèles et les machines virtuelles. Vous pouvez les restaurer depuis la corbeille."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ verranno spostati nel Cestino. I modelli dovranno essere scaricati di nuovo; puoi ripristinarli dal Cestino."
+            "value": "%@ verranno spostati nel Cestino. Potrebbe essere necessario scaricare di nuovo i modelli e le macchine virtuali. Puoi ripristinarli dal Cestino."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ をゴミ箱に入れます。モデルは再ダウンロードが必要です。ゴミ箱から復元できます。"
+            "value": "%@をゴミ箱に移動します。モデルや仮想マシンは再ダウンロードが必要になる場合があります。ゴミ箱から復元できます。"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ будут перемещены в Корзину. Модели потребуется скачать заново; их можно восстановить из Корзины."
+            "value": "В Корзину будет перемещено %@. Возможно, модели и виртуальные машины придётся скачать заново. Их можно восстановить из Корзины."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 将被移到废纸篓。模型需要重新下载；你可以从废纸篓恢复它们。"
+            "value": "%@ 将移到废纸篓。你可能需要重新下载模型和虚拟机。你可以从废纸篓恢复它们。"
           }
         }
       }
@@ -43940,43 +43946,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Caches + Modelle"
+            "value": "Caches, Modelle und VMs"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caches, models & VMs"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cachés + modelos"
+            "value": "Cachés, modelos y VM"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Caches + modèles"
+            "value": "Caches, modèles et VM"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cache + modelli"
+            "value": "Cache, modelli e VM"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "キャッシュ + モデル"
+            "value": "キャッシュ、モデル、仮想マシン"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Кэши + модели"
+            "value": "Кэш, модели и ВМ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "缓存 + 模型"
+            "value": "缓存、模型和虚拟机"
           }
         }
       }
@@ -44081,43 +44093,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Modelle können nicht entfernt werden, während das Tool läuft. Beende es zuerst."
+            "value": "Beende das Tool, bevor du Modelle oder virtuelle Maschinen entfernst."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit the tool before removing models or virtual machines."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Los modelos no pueden eliminarse mientras la herramienta está en ejecución. Ciérrala primero."
+            "value": "Cierra la herramienta antes de eliminar modelos o máquinas virtuales."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Les modèles ne peuvent pas être supprimés tant que l'outil est en cours d'exécution. Quittez-le d'abord."
+            "value": "Quittez l’outil avant de supprimer des modèles ou des machines virtuelles."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "I modelli non possono essere rimossi mentre lo strumento è in esecuzione. Chiudilo prima."
+            "value": "Chiudi lo strumento prima di rimuovere modelli o macchine virtuali."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ツールの実行中はモデルを削除できません。先に終了してください。"
+            "value": "モデルや仮想マシンを削除する前にツールを終了してください。"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Модели нельзя удалить, пока инструмент запущен. Сначала завершите его."
+            "value": "Перед удалением моделей или виртуальных машин закройте приложение."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "工具运行时无法移除模型。请先退出它。"
+            "value": "移除模型或虚拟机前，请先退出工具。"
           }
         }
       }
