@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 
 @testable import RadixCore
@@ -134,6 +135,65 @@ struct CleanScannerTests {
         #expect(results.flatMap(\.items).count == packages.count + 2)
     }
 
+    @Test @MainActor
+    func toolCachesNeverJoinTrashSelectionOrRunDuringScanOrReadOnlyMode() async throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        for path in [".npm/_cacache", ".npm/_npx", ".cache/uv", "Library/Caches/Homebrew", "Library/Caches/pip"] {
+            try write(4096, to: home.appendingPathComponent(path + "/entry"))
+        }
+        let scan = try await CleanScanner.scan(home: home)
+        let model = CleanModel(executor: CacheCleanupExecutor(
+            resolve: { $0 == .brew ? nil : URL(fileURLWithPath: "/fake") },
+            run: { _, _, _ in Issue.record("Unexpected cleanup"); return 1 }
+        ))
+        model.apply(scan)
+        let items = result(scan.categories, .packageCaches).items
+        #expect(items.compactMap(\.cleanupCommand?.display).sorted() == [
+            "brew cleanup --prune=all", "npm cache clean --force", "npm cache npx rm --force", "uv cache prune"
+        ])
+        #expect(model.availableCommands == [.npm, .npx, .uv])
+        model.selectAll(in: .packageCaches)
+        #expect(model.selectedIDs.isEmpty)
+        model.selectedIDs = Set(items.map(\.url))
+        #expect(model.selectedItems.isEmpty)
+        for item in items {
+            await model.runConfirmedCleanup(item, readOnly: item.cleanupCommand != .brew)
+        }
+        #expect(model.cleanupResult == nil)
+    }
+
+    @Test
+    func commandMeasuresFreeBytesAndHandlesMissingToolAndFailure() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let url = home.appendingPathComponent(".cache/uv", isDirectory: true)
+        try write(4096, to: url.appendingPathComponent("entry"))
+        let item = CleanItem(url: url, name: "uv", allocatedSize: 4096, modifiedAt: nil,
+                             category: .packageCaches, cleanupCommand: .uv)
+        let ran = OSAllocatedUnfairLock(initialState: false)
+        var executor = CacheCleanupExecutor(
+            resolve: { _ in nil },
+            freeBytes: { _ in ran.withLock { $0 ? 200 : 100 } },
+            run: { executable, arguments, env in
+                #expect(executable.path == "/fake/uv")
+                #expect(arguments == ["cache", "prune"])
+                #expect(env["UV_CACHE_DIR"] == url.path)
+                ran.withLock { $0 = true }
+                return 0
+            }
+        )
+        #expect(executor.execute(item) == .unavailable)
+        #expect(!ran.withLock { $0 })
+        executor.resolve = { _ in URL(fileURLWithPath: "/fake/uv") }
+        #expect(executor.execute(item) == .completed(gain: 100))
+        #expect(executor.execute(item) == .completed(gain: 0))
+        executor.freeBytes = { _ in nil }
+        #expect(executor.execute(item) == .completed(gain: nil))
+        executor.run = { _, _, _ in 1 }
+        #expect(executor.execute(item) == .failed)
+    }
+
     @Test
     func orbStackImageUsesAllocatedBytesAlongsideDockerVMs() async throws {
         let home = try makeHome()
@@ -155,6 +215,10 @@ struct CleanScannerTests {
         let item = try #require(docker.items.first { $0.name == "data.img.raw" })
         #expect(item.category == .dockerData)
         #expect(item.allocatedSize == allocated)
+        #expect(item.cleanupCommand == .orbStack)
+        #expect(docker.items.allSatisfy { !$0.canTrash && $0.cleanupCommand?.arguments == ["builder", "prune", "--force"] })
+        #expect(item.cleanupCommand?.environment(for: image)["DOCKER_HOST"]?.hasSuffix("/.orbstack/run/docker.sock") == true)
+        #expect(docker.items.first { $0.name == "0" }?.cleanupCommand == .docker)
     }
 
     @Test

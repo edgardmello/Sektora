@@ -740,6 +740,7 @@ private extension ContentView {
         case .clean:
             CleanView(
                 model: appModel.clean,
+                isReadOnly: { appModel.isReadOnlyMode },
                 revealInFinder: { url in
                     appModel.revealTargetInFinder(ScanTarget(url: url))
                 },

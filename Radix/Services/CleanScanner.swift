@@ -67,10 +67,13 @@ nonisolated struct CleanItem: Equatable, Identifiable, Sendable {
     let projectRoot: URL?
     /// Short technical label for the artifact kind (e.g. "Rust/Maven target").
     let detail: String?
+    let cleanupCommand: CacheCleanup?
+    var canTrash: Bool { cleanupCommand == nil && category != .dockerData && category != .packageCaches }
 
     nonisolated init(
         url: URL, name: String, allocatedSize: Int64, modifiedAt: Date?,
-        category: CleanCategoryID, projectRoot: URL? = nil, detail: String? = nil
+        category: CleanCategoryID, projectRoot: URL? = nil, detail: String? = nil,
+        cleanupCommand: CacheCleanup? = nil
     ) {
         self.url = url
         self.name = name
@@ -79,6 +82,7 @@ nonisolated struct CleanItem: Equatable, Identifiable, Sendable {
         self.category = category
         self.projectRoot = projectRoot
         self.detail = detail
+        self.cleanupCommand = cleanupCommand
     }
 
     nonisolated var id: URL { url }
@@ -100,7 +104,7 @@ nonisolated struct CleanScanResult: Sendable {
 }
 
 /// Scans well-known regenerable and personal data locations and groups them
-/// into clean categories. Every item is a candidate for the Trash only —
+/// into clean categories. Tool caches are cleaned separately —
 /// nothing here deletes directly. Directory items carry their full recursive
 /// size so caches can be reviewed one app at a time.
 nonisolated enum CleanScanner {
@@ -132,10 +136,6 @@ nonisolated enum CleanScanner {
         ".gradle/caches", ".m2/repository", "go/pkg/mod"
     ]
 
-    nonisolated static func packageCacheRoots(home: URL) -> [URL] {
-        packageCachePaths.map { home.appendingPathComponent($0) }
-    }
-
     // Reserve the whole top-level folder even when a catalog entry owns only a subtree.
     private nonisolated static let reservedXDGNames: Set<String> = {
         let paths = packageCachePaths + AIToolCatalog.tools.flatMap(\.locations).map(\.path)
@@ -145,6 +145,7 @@ nonisolated enum CleanScanner {
         })
     }()
 
+    @concurrent
     nonisolated static func scan(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         now: Date = Date(),
@@ -210,8 +211,16 @@ nonisolated enum CleanScanner {
 
         // Package manager caches: each root is a single regenerable item.
         var packageItems: [CleanItem] = []
-        for root in packageCacheRoots(home: home) {
-            if let item = try makeItem(root, category: .packageCaches, tick: tick) {
+        for path in packageCachePaths {
+            let command: CacheCleanup? = switch path {
+            case ".npm/_cacache": .npm
+            case ".npm/_npx": .npx
+            case ".cache/uv": .uv
+            case "Library/Caches/Homebrew": .brew
+            default: nil
+            }
+            let root = home.appendingPathComponent(path)
+            if let item = try makeItem(root, category: .packageCaches, command: command, tick: tick) {
                 packageItems.append(item)
             }
         }
@@ -247,10 +256,15 @@ nonisolated enum CleanScanner {
         }
         results.append(CleanCategoryResult(id: .xcodeArchives, items: sorted(archiveItems)))
 
-        results.append(try directoryCategory(.dockerData, roots: [
-            home.appendingPathComponent("Library/Containers/com.docker.docker/Data/vms"),
-            home.appendingPathComponent("Library/Group Containers/HUAQ24HBR6.dev.orbstack/data")
-        ], tick: tick))
+        let vms = home.appendingPathComponent("Library/Containers/com.docker.docker/Data/vms")
+        var dockerItems = try immediateChildren(of: vms).compactMap {
+            try makeItem($0, category: .dockerData, command: .docker, tick: tick)
+        }
+        let image = home.appendingPathComponent("Library/Group Containers/HUAQ24HBR6.dev.orbstack/data/data.img.raw")
+        if let item = try makeItem(image, category: .dockerData, command: .orbStack, tick: tick) {
+            dockerItems.append(item)
+        }
+        results.append(CleanCategoryResult(id: .dockerData, items: sorted(dockerItems)))
 
         // Build artifacts and dependencies inside user-defined developer roots.
         var runningTools: [String] = []
@@ -277,6 +291,7 @@ nonisolated enum CleanScanner {
         // are excluded so nothing is counted or trashed twice.
         var alreadyOffered = Set(oldItems.map { $0.url.standardizedFileURL })
         alreadyOffered.formUnion(duplicateDownloadItems.map { $0.url.standardizedFileURL })
+        alreadyOffered.formUnion(dockerItems.map { $0.url.standardizedFileURL })
         let personalRoots = CleanDevRoots.normalized(devRoots.map(\.path)) + [downloads]
         let largeOld = try largeOldItems(in: personalRoots, now: now, excluding: alreadyOffered, tick: tick)
         results.append(CleanCategoryResult(id: .largeOldFiles, items: largeOld))
@@ -318,6 +333,7 @@ nonisolated enum CleanScanner {
     private nonisolated static func makeItem(
         _ url: URL,
         category: CleanCategoryID,
+        command: CacheCleanup? = nil,
         tick: () throws -> Void
     ) throws -> CleanItem? {
         guard let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .contentModificationDateKey]),
@@ -326,7 +342,7 @@ nonisolated enum CleanScanner {
         if values.isRegularFile == true {
             let size = allocatedFileSize(url)
             guard size > 0 else { return nil }
-            return CleanItem(url: url, name: url.lastPathComponent, allocatedSize: size, modifiedAt: values.contentModificationDate, category: category)
+            return CleanItem(url: url, name: url.lastPathComponent, allocatedSize: size, modifiedAt: values.contentModificationDate, category: category, cleanupCommand: command)
         }
         var total: Int64 = 0
         var newest: Date?
@@ -350,7 +366,7 @@ nonisolated enum CleanScanner {
             }
         }
         guard total > 0 else { return nil }
-        return CleanItem(url: url, name: url.lastPathComponent, allocatedSize: total, modifiedAt: newest, category: category)
+        return CleanItem(url: url, name: url.lastPathComponent, allocatedSize: total, modifiedAt: newest, category: category, cleanupCommand: command)
     }
 
     private nonisolated static func allocatedFileSize(_ url: URL) -> Int64 {
