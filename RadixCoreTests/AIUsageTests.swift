@@ -5,6 +5,29 @@ import Testing
 
 struct AIToolCatalogTests {
     @Test
+    func claudeCleanupAllowsOnlyKnownCachesAndOfflineVMs() throws {
+        let claude = try #require(AIToolCatalog.tool(id: "claude"))
+        let root = "Library/Application Support/Claude"
+        let caches = [
+            "Cache.noindex", "Code Cache", "GPUCache", "GraphiteDawnCache",
+            "DawnWebGPUCache", "DawnGraphiteCache", "Shared Dictionary"
+        ]
+        let vms = ["vm_bundles", "claude-code-vm"]
+        let locations = claude.locations.map {
+            AIUsageLocation(
+                toolID: claude.id, url: AIToolCatalog.resolveURL(for: $0, home: URL(filePath: "/Users/test")),
+                category: $0.category, allocatedSize: 1, fileCount: 1
+            )
+        }
+        // An exact allowlist keeps the root, browser state and extensions protected.
+        for running in [true, false] {
+            let allowed = locations.filter { AIUsageCleanup.canTrash($0, toolRunning: running) }
+            let expected = running ? caches : caches + vms
+            #expect(allowed.map { $0.url.path }.sorted() == expected.map { "/Users/test/\(root)/\($0)" }.sorted())
+        }
+    }
+
+    @Test
     func testCatalogHasUniqueStableIdentifiers() {
         let ids = AIToolCatalog.tools.map(\.id)
         #expect(Set(ids).count == ids.count)
