@@ -24,6 +24,20 @@ nonisolated enum AIUsageCleanup {
         isCleanable(location.category) && !(blocksWhileRunning(location.category) && toolRunning)
     }
 
+    /// Revalidate immediately before each move, including later entries in a batch.
+    static func canMoveNow(
+        _ location: AIUsageLocation,
+        processes: () -> [SystemProcessInfo] = SystemProcessList.allProcesses
+    ) -> Bool {
+        guard blocksWhileRunning(location.category) else { return isCleanable(location.category) }
+        guard let tool = AIToolCatalog.tool(id: location.toolID) else { return false }
+        let live = processes()
+        guard !live.isEmpty else { return false }
+        return !live.contains {
+            AIToolCatalog.matchesProcess(tool, processName: $0.name, executablePath: $0.executablePath)
+        }
+    }
+
     /// Every reclaimable location across all tools (caches + models).
     nonisolated static func reclaimableLocations(of snapshot: AIUsageSnapshot) -> [AIUsageLocation] {
         snapshot.tools.flatMap { tool in

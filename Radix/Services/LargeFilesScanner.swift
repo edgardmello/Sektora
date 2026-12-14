@@ -23,19 +23,21 @@ nonisolated enum LargeFilesScanner {
     nonisolated static func scan(
         roots: [URL] = [FileManager.default.homeDirectoryForCurrentUser],
         minimumSize: Int64,
+        exclusions: CleanScanExclusions = .virtualMachines(),
         progress: (@Sendable (Int) -> Void)? = nil
     ) async throws -> [LargeFileEntry] {
         let keys: Set<URLResourceKey> = [
             .totalFileAllocatedSizeKey,
             .fileAllocatedSizeKey,
             .isRegularFileKey,
+            .isDirectoryKey,
             .isSymbolicLinkKey,
             .contentModificationDateKey
         ]
         var entries: [LargeFileEntry] = []
         var seenPaths: Set<String> = []
         var examined = 0
-        for root in roots {
+        for root in exclusions.allowedRoots(roots) {
             guard let enumerator = FileManager.default.enumerator(
                 at: root,
                 includingPropertiesForKeys: Array(keys),
@@ -49,7 +51,7 @@ nonisolated enum LargeFilesScanner {
                     progress?(examined)
                 }
                 guard let values = try? fileURL.resourceValues(forKeys: keys) else { continue }
-                if values.isSymbolicLink == true {
+                if values.isSymbolicLink == true || (values.isDirectory == true && exclusions.contains(fileURL)) {
                     enumerator.skipDescendants()
                     continue
                 }

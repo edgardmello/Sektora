@@ -740,6 +740,7 @@ private extension ContentView {
         case .clean:
             CleanView(
                 model: appModel.clean,
+                isReadOnly: { appModel.isReadOnlyMode },
                 revealInFinder: { url in
                     appModel.revealTargetInFinder(ScanTarget(url: url))
                 },
@@ -760,8 +761,11 @@ private extension ContentView {
                 scanFolder: { url in
                     appModel.startScan(ScanTarget(url: url))
                 },
-                trash: { urls in
-                    await appModel.trashFiles(urls)
+                trash: { locations in
+                    let byURL = Dictionary(grouping: locations, by: \.url)
+                    return await appModel.trashFiles(Array(byURL.keys)) { url in
+                        byURL[url]?.allSatisfy { AIUsageCleanup.canMoveNow($0) } == true
+                    }
                 },
                 close: { appModel.selectTool(nil) }
             )

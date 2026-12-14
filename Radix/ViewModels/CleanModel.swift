@@ -2,7 +2,7 @@ import Combine
 import Foundation
 
 /// Owns the clean-by-risk results. One scan groups candidates into categories;
-/// selection is per item and every removal goes through the Trash.
+/// only Trash candidates participate in multi-selection.
 @MainActor
 final class CleanModel: ObservableObject {
     @Published private(set) var categories: [CleanCategoryResult] = []
@@ -13,19 +13,29 @@ final class CleanModel: ObservableObject {
     @Published var expandedCategory: CleanCategoryID?
     @Published private(set) var runningBuildTools: [String] = []
 
+    @Published private(set) var runningCommand: CacheCleanup?
+    @Published private(set) var cleanupResult: CacheCleanupExecutor.Result?
+    @Published private(set) var availableCommands: Set<CacheCleanup> = []
+    private let executor: CacheCleanupExecutor
     let devRootsStore: CleanDevRootsStore
+    private var cleanupTask: Task<CacheCleanupExecutor.Result, Never>?
     private var scanTask: Task<Void, Never>?
 
-    init(devRootsStore: CleanDevRootsStore = CleanDevRootsStore()) {
+    init(devRootsStore: CleanDevRootsStore = CleanDevRootsStore(), executor: CacheCleanupExecutor = .init()) {
+        self.executor = executor
         self.devRootsStore = devRootsStore
     }
 
     deinit {
+        cleanupTask?.cancel()
         scanTask?.cancel()
     }
 
     var totalCleanableSize: Int64 {
-        categories.reduce(0) { $0 + $1.totalSize }
+        categories.lazy.flatMap(\.items).reduce(0) { total, item in
+            let available = item.cleanupCommand.map(availableCommands.contains) ?? false
+            return total + (item.canTrash || (item.category != .dockerData && available) ? item.allocatedSize : 0)
+        }
     }
 
     func size(for risk: CleanRisk) -> Int64 {
@@ -37,16 +47,37 @@ final class CleanModel: ObservableObject {
     }
 
     var selectedItems: [CleanItem] {
-        categories.flatMap(\.items).filter { selectedIDs.contains($0.url) }
+        categories.flatMap(\.items).filter { $0.canTrash && selectedIDs.contains($0.url) }
     }
 
     var selectedSize: Int64 {
         selectedItems.reduce(0) { $0 + $1.allocatedSize }
     }
 
+    func runConfirmedCleanup(_ item: CleanItem, readOnly: Bool) async {
+        guard !readOnly, !isScanning, runningCommand == nil,
+              let command = item.cleanupCommand, availableCommands.contains(command),
+              categories.contains(where: { $0.items.contains(item) }) else { return }
+        runningCommand = command
+        cleanupResult = nil
+        let task = Task.detached(priority: .userInitiated) { [executor] in
+            await executor.execute(item)
+        }
+        cleanupTask = task
+        cleanupResult = await task.value
+        cleanupTask = nil
+        runningCommand = nil
+        refresh()
+    }
+
+    func cancelCleanup() {
+        cleanupTask?.cancel()
+    }
+
     /// Runs a full clean scan. Replaces any in-flight scan; keeps previous
     /// results visible meanwhile.
     func refresh() {
+        guard runningCommand == nil else { return }
         scanTask?.cancel()
         isScanning = true
         let devRoots = devRootsStore.load()
@@ -59,14 +90,20 @@ final class CleanModel: ObservableObject {
             }
             guard let self, !Task.isCancelled else { return }
             if let result {
-                self.categories = result.categories
-                self.runningBuildTools = result.runningBuildTools
-                self.scannedAt = Date()
-                let live = Set(result.categories.flatMap(\.items).map(\.url))
-                self.selectedIDs.formIntersection(live)
+                apply(result)
             }
             self.isScanning = false
         }
+    }
+
+    func apply(_ result: CleanScanResult) {
+        let commands = Set(result.categories.flatMap(\.items).compactMap(\.cleanupCommand))
+        availableCommands = commands.filter { executor.resolve($0) != nil }
+        categories = result.categories
+        runningBuildTools = result.runningBuildTools
+        scannedAt = Date()
+        let live = Set(result.categories.flatMap(\.items).filter(\.canTrash).map(\.url))
+        selectedIDs.formIntersection(live)
     }
 
     func toggleSelection(_ url: URL) {
@@ -79,7 +116,7 @@ final class CleanModel: ObservableObject {
 
     func selectAll(in category: CleanCategoryID) {
         guard let result = categories.first(where: { $0.id == category }) else { return }
-        selectedIDs.formUnion(result.items.map(\.url))
+        selectedIDs.formUnion(result.items.filter(\.canTrash).map(\.url))
     }
 
     func clearSelection(in category: CleanCategoryID) {

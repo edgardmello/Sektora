@@ -52,3 +52,41 @@ nonisolated final class CleanDevRootsStore {
         defaults.set(paths.joined(separator: "\n"), forKey: Self.storageKey)
     }
 }
+
+
+/// Prune trees managed by other cleanup actions, even if the user directly
+/// selects a nested developer root or reaches it through an alias.
+nonisolated struct CleanScanExclusions: Sendable {
+    static func vmRoots(home: URL) -> (docker: URL, orbStack: URL) {
+        (home.appendingPathComponent("Library/Containers/com.docker.docker/Data/vms"),
+         home.appendingPathComponent("Library/Group Containers/HUAQ24HBR6.dev.orbstack/data"))
+    }
+
+    static func virtualMachines(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Self {
+        let roots = vmRoots(home: home)
+        return Self([roots.docker, roots.orbStack])
+    }
+
+    private let names: Set<String>
+    private let paths: Set<String>
+
+    init(_ roots: [URL]) {
+        let resolved = roots.map { $0.resolvingSymlinksInPath() }
+        names = Set(resolved.map { $0.lastPathComponent.lowercased() })
+        paths = Set(resolved.map { $0.path.lowercased() })
+    }
+
+    func allowedRoots(_ roots: [URL]) -> [URL] {
+        return roots.map { $0.resolvingSymlinksInPath() }.filter { root in
+            let path = root.path.lowercased()
+            return !paths.contains { path == $0 || path.hasPrefix($0 + "/") }
+        }
+    }
+
+    /// Walkers skip links and prune on entry, so only exact matches are needed here.
+    func contains(_ directory: URL) -> Bool {
+        // Directory enumeration can return /private/var for a /var root.
+        names.contains(directory.lastPathComponent.lowercased()) &&
+            paths.contains(directory.standardizedFileURL.path.lowercased())
+    }
+}

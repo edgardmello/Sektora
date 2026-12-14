@@ -213,8 +213,8 @@ final class AIUsageModel: ObservableObject {
         selectedLocations.reduce(0) { $0 + $1.allocatedSize }
     }
 
-    /// Selected URLs that are still safe to trash (re-checks running state).
-    func trashableSelectedURLs() -> [URL] {
-        selectedLocations.filter { canSelect($0) }.map(\.url)
+    /// Snapshot for presentation only. The move rechecks each tool live.
+    var trashableSelection: [AIUsageLocation] {
+        selectedLocations.filter { canSelect($0) }
     }
 }

@@ -1,14 +1,16 @@
 import SwiftUI
 
 /// Clean-by-risk workspace: one scan groups regenerable data, personal files
-/// and irreplaceable data into categories; every removal goes to the Trash.
+/// and irreplaceable data into categories. Tool commands have their own confirmation.
 struct CleanView: View {
     @ObservedObject var model: CleanModel
+    let isReadOnly: () -> Bool
     let revealInFinder: (URL) -> Void
     let scanFolder: (URL) -> Void
     let trash: ([URL]) async -> [URL]
     let close: () -> Void
 
+    @State private var pendingCleanup: CleanItem?
     @State private var isConfirmingTrash = false
     @State private var isMovingToTrash = false
 
@@ -18,10 +20,34 @@ struct CleanView: View {
             Divider()
             content
             Divider()
+            if let command = model.runningCommand {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(verbatim: command.display)
+                    Button(String(localized: "Cancel")) { model.cancelCleanup() }
+                }.padding(.top, 8)
+            } else if let result = model.cleanupResult {
+                Text(result.message).padding(.top, 8)
+            }
             footer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(WorkspaceTool.clean.title)
+        .alert(String(localized: "Run cleanup command?"), isPresented: Binding(
+            get: { pendingCleanup != nil },
+            set: { if !$0 { pendingCleanup = nil } }
+        ), presenting: pendingCleanup) { item in
+            Button(String(localized: "Clean cache"), role: .destructive) {
+                Task { await model.runConfirmedCleanup(item, readOnly: isReadOnly()) }
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {}
+        } message: { item in
+            Text(verbatim: [item.cleanupCommand?.display ?? "", item.url.path,
+                String(localized: "This command bypasses the Trash and cannot be undone."),
+                item.cleanupCommand == .brew ? String(localized: "Homebrew also removes old installed versions.") : "",
+                spaceWarning
+            ].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+        }
         .confirmationDialog(
             String(
                 format: String(localized: "Move %lld files to the Trash?", comment: "Confirmation title for trashing selected large files."),
@@ -61,7 +87,7 @@ struct CleanView: View {
             } label: {
                 Label(String(localized: "Scan again", comment: "Button to rescan for large files."), systemImage: "arrow.clockwise")
             }
-            .disabled(model.isScanning)
+            .disabled(model.isScanning || model.runningCommand != nil)
 
             Button(action: close) {
                 Image(systemName: "xmark")
@@ -123,6 +149,7 @@ struct CleanView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    Text(spaceWarning).font(.callout).foregroundStyle(.secondary)
                     buildToolWarning
                     ForEach(CleanRisk.allCases, id: \.self) { risk in
                         riskSection(risk)
@@ -221,21 +248,23 @@ struct CleanView: View {
 
             if isExpanded {
                 Divider()
-                HStack(spacing: 10) {
-                    Button(String(localized: "Select all", comment: "Button to select every item in a clean category.")) {
-                        model.selectAll(in: category.id)
+                if category.items.contains(where: \.canTrash) {
+                    HStack(spacing: 10) {
+                        Button(String(localized: "Select all", comment: "Button to select every item in a clean category.")) {
+                            model.selectAll(in: category.id)
+                        }
+                        .font(.caption)
+                        Button(String(localized: "Deselect all", comment: "Button to clear the selection in a clean category.")) {
+                            model.clearSelection(in: category.id)
+                        }
+                        .font(.caption)
+                        .disabled(selectedCount == 0)
+                        Spacer()
                     }
-                    .font(.caption)
-                    Button(String(localized: "Deselect all", comment: "Button to clear the selection in a clean category.")) {
-                        model.clearSelection(in: category.id)
-                    }
-                    .font(.caption)
-                    .disabled(selectedCount == 0)
-                    Spacer()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    Divider()
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                Divider()
                 if category.id.isBuildCategory {
                     ForEach(projectGroups(category.items), id: \.root.path) { group in
                         projectHeader(group)
@@ -319,16 +348,18 @@ struct CleanView: View {
 
     private func itemRow(_ item: CleanItem) -> some View {
         HStack(spacing: 8) {
-            Toggle(
-                isOn: Binding(
-                    get: { model.selectedIDs.contains(item.url) },
-                    set: { _ in model.toggleSelection(item.url) }
-                )
-            ) {
-                EmptyView()
+            if item.canTrash {
+                Toggle(
+                    isOn: Binding(
+                        get: { model.selectedIDs.contains(item.url) },
+                        set: { _ in model.toggleSelection(item.url) }
+                    )
+                ) {
+                    EmptyView()
+                }
+                .toggleStyle(.checkbox)
+                .labelsHidden()
             }
-            .toggleStyle(.checkbox)
-            .labelsHidden()
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(item.name)
@@ -358,12 +389,37 @@ struct CleanView: View {
                 }
             }
             Spacer()
+            if let command = item.cleanupCommand {
+                VStack(alignment: .trailing) {
+                    Text(verbatim: command.display).font(.caption.monospaced())
+                    if item.category == .dockerData {
+                        Text(String(localized: "VM size only. Prune build cache only.")).font(.caption)
+                    }
+                    if !model.availableCommands.contains(command) {
+                        Text(command == .npx
+                            ? String(localized: "npm with support for npm cache npx rm is required.")
+                            : String(format: String(localized: "%@ not found"), command.tool))
+                            .font(.caption).foregroundStyle(.orange)
+                    } else if isReadOnly() {
+                        Text(FileActionError.readOnlyMode.localizedDescription).font(.caption)
+                    }
+                }
+                Button(String(localized: "Clean cache")) { pendingCleanup = item }
+                    .disabled(!model.availableCommands.contains(command) || isReadOnly() ||
+                              model.runningCommand != nil || model.isScanning || isMovingToTrash)
+            } else if !item.canTrash {
+                Text(String(localized: "Size only")).font(.caption).foregroundStyle(.secondary)
+            }
             Text(RadixFormatters.size(item.allocatedSize))
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+    }
+
+    private var spaceWarning: String {
+        String(localized: "APFS clones and shared storage can reduce the space freed below the listed size.")
     }
 
     private var footer: some View {
@@ -395,7 +451,7 @@ struct CleanView: View {
                     Label(String(localized: "Move to Trash", comment: "Confirm button for trashing selected large files."), systemImage: "trash")
                 }
             }
-            .disabled(model.selectedItems.isEmpty || isMovingToTrash)
+            .disabled(model.selectedItems.isEmpty || isMovingToTrash || model.runningCommand != nil || isReadOnly())
             .keyboardShortcut(.delete, modifiers: [])
         }
         .padding(.horizontal, 16)
@@ -461,6 +517,8 @@ extension CleanCategoryID {
         switch self {
         case .userCaches:
             String(localized: "User Caches", comment: "Clean category for per-app caches.")
+        case .xdgCaches:
+            String(localized: "XDG Caches", comment: "Clean category for cache folders in ~/.cache.")
         case .browserCaches:
             String(localized: "Browser Caches", comment: "Clean category for browser caches.")
         case .systemLogs:
@@ -482,7 +540,7 @@ extension CleanCategoryID {
         case .xcodeArchives:
             String(localized: "Xcode Archives", comment: "Clean category for Xcode app archives.")
         case .dockerData:
-            String(localized: "Docker Data", comment: "Clean category for Docker virtual machine data.")
+            String(localized: "Docker and OrbStack Data", comment: "Clean category for Docker and OrbStack virtual machine data.")
         case .buildArtifacts:
             String(localized: "Build Artifacts", comment: "Clean category for regenerable build output in developer projects.")
         case .dependencies:
@@ -494,7 +552,7 @@ extension CleanCategoryID {
 
     var symbolName: String {
         switch self {
-        case .userCaches: "internaldrive"
+        case .userCaches, .xdgCaches: "internaldrive"
         case .browserCaches: "globe"
         case .systemLogs: "doc.text"
         case .xcodeDerivedData: "hammer"
@@ -509,6 +567,25 @@ extension CleanCategoryID {
         case .buildArtifacts: "hammer.circle"
         case .dependencies: "shippingbox.circle"
         case .trackedBuildOutput: "arrow.triangle.branch"
+        }
+    }
+}
+private extension CacheCleanupExecutor.Result {
+    var message: String {
+        switch self {
+        case .completed(let gain):
+            if let gain {
+                return String(format: String(localized: "Free space gained: %@"), RadixFormatters.size(gain))
+            }
+            return String(localized: "Cleanup finished. Free space could not be measured.")
+        case .unavailable:
+            return String(localized: "Tool or cache unavailable.")
+        case .cancelled:
+            return String(localized: "Cleanup cancelled.")
+        case .timedOut:
+            return String(localized: "Cleanup timed out and was stopped.")
+        case .failed:
+            return String(localized: "Cleanup failed. Check that the tool is ready.")
         }
     }
 }

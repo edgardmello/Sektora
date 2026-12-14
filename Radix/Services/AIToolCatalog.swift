@@ -2,7 +2,7 @@ import Foundation
 
 /// Broad grouping used to describe what a piece of AI tool storage contains.
 nonisolated enum AIUsageCategory: String, CaseIterable, Sendable {
-    /// Downloaded model weights. Large, re-downloadable, but costly to replace.
+    /// Downloaded model weights and VM images. Removal requires the tool to be closed.
     case models
     /// Regenerable caches. Generally safe to clear.
     case caches
@@ -112,9 +112,15 @@ nonisolated enum AIToolCatalog {
             pathFragments: ["/claude.app/"],
             locations: [
                 .init(path: "Library/Application Support/Claude", category: .appData),
-                .init(path: "Library/Application Support/Claude/Cache", category: .caches),
+                .init(path: "Library/Application Support/Claude/Cache.noindex", category: .caches),
                 .init(path: "Library/Application Support/Claude/Code Cache", category: .caches),
-                .init(path: "Library/Application Support/Claude/GPUCache", category: .caches)
+                .init(path: "Library/Application Support/Claude/GPUCache", category: .caches),
+                .init(path: "Library/Application Support/Claude/GraphiteDawnCache", category: .caches),
+                .init(path: "Library/Application Support/Claude/DawnWebGPUCache", category: .caches),
+                .init(path: "Library/Application Support/Claude/DawnGraphiteCache", category: .caches),
+                .init(path: "Library/Application Support/Claude/Shared Dictionary", category: .caches),
+                .init(path: "Library/Application Support/Claude/vm_bundles", category: .models),
+                .init(path: "Library/Application Support/Claude/claude-code-vm", category: .models)
             ]
         ),
         AIToolDefinition(

@@ -8,7 +8,7 @@ struct AIUsageView: View {
     @ObservedObject var model: AIUsageModel
     let revealInFinder: (URL) -> Void
     let scanFolder: (URL) -> Void
-    let trash: ([URL]) async -> [URL]
+    let trash: ([AIUsageLocation]) async -> [URL]
     let close: () -> Void
 
     @State private var runningFilter: RunningFilter = .all
@@ -275,7 +275,7 @@ struct AIUsageView: View {
                     Label(String(localized: "Move to Trash", comment: "Confirm button for trashing selected large files."), systemImage: "trash")
                 }
             }
-            .disabled(model.trashableSelectedURLs().isEmpty || isMovingToTrash)
+            .disabled(model.trashableSelection.isEmpty || isMovingToTrash)
             .keyboardShortcut(.delete, modifiers: [])
         }
         .padding(.horizontal, 16)
@@ -283,11 +283,11 @@ struct AIUsageView: View {
     }
 
     private func moveToTrash() {
-        let urls = model.trashableSelectedURLs()
-        guard !urls.isEmpty else { return }
+        let locations = model.trashableSelection
+        guard !locations.isEmpty else { return }
         isMovingToTrash = true
         Task {
-            _ = await trash(urls)
+            _ = await trash(locations)
             model.clearSelection()
             model.refresh()
             isMovingToTrash = false

@@ -115,6 +115,7 @@ nonisolated enum BuildArtifactScanner {
         processes: [SystemProcessInfo]? = nil,
         fileManager: FileManager = .default,
         maxDepth: Int = 10,
+        exclusions: CleanScanExclusions = .virtualMachines(),
         progress: (@Sendable (Int) -> Void)? = nil
     ) async throws -> Result {
         var output: [CleanItem] = []
@@ -122,12 +123,12 @@ nonisolated enum BuildArtifactScanner {
         var examined = 0
         var seen: Set<String> = []  // case-insensitive path dedup (APFS)
 
-        for root in CleanDevRoots.normalized(roots.map(\.path)) {
+        for root in exclusions.allowedRoots(CleanDevRoots.normalized(roots.map(\.path))) {
             try Task.checkCancellation()
             guard fileManager.fileExists(atPath: root.path) else { continue }
             walk(
                 root, depth: 0, project: nil, maxDepth: maxDepth,
-                fileManager: fileManager, seen: &seen,
+                fileManager: fileManager, exclusions: exclusions, seen: &seen,
                 output: &output, dependencies: &dependencies, examined: &examined
             )
             progress?(examined)
@@ -168,6 +169,7 @@ nonisolated enum BuildArtifactScanner {
         project: (root: URL, markers: Set<String>)?,
         maxDepth: Int,
         fileManager: FileManager,
+        exclusions: CleanScanExclusions,
         seen: inout Set<String>,
         output: inout [CleanItem],
         dependencies: inout [CleanItem],
@@ -189,7 +191,7 @@ nonisolated enum BuildArtifactScanner {
             if name == ".git" { continue }
             let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             if values?.isSymbolicLink == true { continue }
-            guard values?.isDirectory == true else { continue }
+            guard values?.isDirectory == true, !exclusions.contains(child) else { continue }
 
             if let context, let rule = rule(forName: name, markers: context.markers) {
                 let key = child.path.lowercased()
@@ -210,7 +212,7 @@ nonisolated enum BuildArtifactScanner {
 
             walk(
                 child, depth: depth + 1, project: context, maxDepth: maxDepth,
-                fileManager: fileManager, seen: &seen,
+                fileManager: fileManager, exclusions: exclusions, seen: &seen,
                 output: &output, dependencies: &dependencies, examined: &examined
             )
         }

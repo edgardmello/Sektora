@@ -2,6 +2,786 @@
   "sourceLanguage": "en",
   "version": "1.1",
   "strings": {
+    "npm with support for npm cache npx rm is required.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine npm-Version mit Unterstützung für npm cache npx rm ist erforderlich."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "npm with support for npm cache npx rm is required."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se necesita una versión de npm compatible con npm cache npx rm."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une version de npm prenant en charge npm cache npx rm est requise."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "È necessaria una versione di npm che supporti npm cache npx rm."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "npm cache npx rm に対応した npm が必要です。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Требуется версия npm с поддержкой npm cache npx rm."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要支持 npm cache npx rm 的 npm 版本。"
+          }
+        }
+      }
+    },
+    "Cleanup cancelled.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bereinigung abgebrochen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cleanup cancelled."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limpieza cancelada."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nettoyage annulé."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pulizia annullata."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理をキャンセルしました。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистка отменена."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清理已取消。"
+          }
+        }
+      }
+    },
+    "Cleanup timed out and was stopped.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Bereinigung wurde wegen Zeitüberschreitung gestoppt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cleanup timed out and was stopped."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se detuvo la limpieza porque se agotó el tiempo de espera."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le nettoyage a été interrompu après expiration du délai."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pulizia interrotta per superamento del tempo limite."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タイムアウトのため整理を停止しました。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистка остановлена по истечении времени ожидания."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清理超时，已停止。"
+          }
+        }
+      }
+    },
+    "Run cleanup command?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bereinigungsbefehl ausführen?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run cleanup command?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Ejecutar el comando de limpieza?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exécuter la commande de nettoyage ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eseguire il comando di pulizia?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クリーンアップコマンドを実行しますか？"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выполнить команду очистки?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行清理命令？"
+          }
+        }
+      }
+    },
+    "Clean cache": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cache leeren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clean cache"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limpiar caché"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nettoyer le cache"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pulisci cache"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャッシュを整理"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить кеш"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清理缓存"
+          }
+        }
+      }
+    },
+    "This command bypasses the Trash and cannot be undone.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Befehl umgeht den Papierkorb und kann nicht rückgängig gemacht werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This command bypasses the Trash and cannot be undone."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este comando omite la Papelera y no se puede deshacer."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette commande ignore la Corbeille et ne peut pas être annulée."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo comando ignora il Cestino e non può essere annullato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゴミ箱を経由しないため、この操作は取り消せません。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Команда выполняется минуя Корзину. Отменить её нельзя."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此命令会绕过废纸篓，无法撤销。"
+          }
+        }
+      }
+    },
+    "Homebrew also removes old installed versions.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Homebrew entfernt auch alte installierte Versionen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Homebrew also removes old installed versions."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Homebrew también elimina las versiones antiguas instaladas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Homebrew supprime aussi les anciennes versions installées."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Homebrew rimuove anche le vecchie versioni installate."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Homebrew はインストール済みの古いバージョンも削除します。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Homebrew также удалит старые установленные версии."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Homebrew 还会移除已安装的旧版本。"
+          }
+        }
+      }
+    },
+    "VM size only. Prune build cache only.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angezeigt wird die VM-Größe. Nur der Build-Cache wird bereinigt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VM size only. Prune build cache only."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se muestra el tamaño de la máquina virtual. Solo se limpia la caché de compilación."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taille de la VM affichée. Seul le cache de compilation sera nettoyé."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "È indicata la dimensione della VM. Verrà pulita solo la cache di compilazione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示は VM のサイズです。ビルドキャッシュのみ整理します。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показан размер ВМ. Очищается только кеш сборки."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示的是虚拟机大小。仅清理构建缓存。"
+          }
+        }
+      }
+    },
+    "%@ not found": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ nicht gefunden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ not found"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se encontró %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ introuvable"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ non trovato"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ が見つかりません"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось найти %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到 %@"
+          }
+        }
+      }
+    },
+    "Size only": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Größe"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Size only"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo tamaño"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taille uniquement"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo dimensione"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイズのみ"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Только размер"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅显示大小"
+          }
+        }
+      }
+    },
+    "APFS clones and shared storage can reduce the space freed below the listed size.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Durch APFS-Klone und gemeinsam genutzten Speicher kann weniger Platz als angegeben frei werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "APFS clones and shared storage can reduce the space freed below the listed size."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los clones APFS y el almacenamiento compartido pueden hacer que se libere menos espacio del indicado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les clones APFS et le stockage partagé peuvent réduire l’espace libéré par rapport à la taille indiquée."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con i cloni APFS e lo spazio condiviso, lo spazio liberato può essere inferiore a quello indicato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "APFS クローンや共有領域により、解放される容量が表示サイズを下回ることがあります。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Из-за клонов APFS и общего хранилища может освободиться меньше места, чем указано."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由于 APFS 克隆和共享存储，实际释放的空间可能小于所示大小。"
+          }
+        }
+      }
+    },
+    "Free space gained: %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Freigegebener Speicherplatz: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free space gained: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espacio liberado: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espace libéré : %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spazio liberato: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "増えた空き容量：%@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Освобождено места: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增可用空间：%@"
+          }
+        }
+      }
+    },
+    "Cleanup finished. Free space could not be measured.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bereinigung abgeschlossen. Freier Speicher konnte nicht gemessen werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cleanup finished. Free space could not be measured."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limpieza terminada. No se pudo medir el espacio libre."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nettoyage terminé. Impossible de mesurer l’espace libre."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pulizia completata. Impossibile misurare lo spazio libero."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理が完了しました。空き容量を測定できませんでした。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистка завершена. Не удалось измерить свободное место."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清理完成。无法测量可用空间。"
+          }
+        }
+      }
+    },
+    "Tool or cache unavailable.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tool oder Cache nicht verfügbar."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tool or cache unavailable."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Herramienta o caché no disponible."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outil ou cache indisponible."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strumento o cache non disponibile."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ツールまたはキャッシュが利用できません。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Инструмент или кеш недоступен."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工具或缓存不可用。"
+          }
+        }
+      }
+    },
+    "Cleanup failed. Check that the tool is ready.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bereinigung fehlgeschlagen. Prüfe, ob das Tool bereit ist."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cleanup failed. Check that the tool is ready."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Error de limpieza. Comprueba que la herramienta esté lista."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Échec du nettoyage. Vérifiez que l’outil est prêt."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pulizia non riuscita. Verifica che lo strumento sia pronto."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理に失敗しました。ツールが使用可能か確認してください。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ошибка очистки. Проверьте готовность инструмента."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清理失败。请检查工具是否就绪。"
+          }
+        }
+      }
+    },
     "-": {
       "localizations": {
         "de": {
@@ -36659,49 +37439,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ Modelle · %@ Cache"
+            "value": "%@ Modelle und VMs · %@ Cache"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ models · %@ cache"
+            "value": "%@ models & VMs · %@ cache"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ modelos · %@ caché"
+            "value": "%@ modelos y VM · %@ caché"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ modèles · %@ cache"
+            "value": "%@ modèles et VM · %@ cache"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ modelli · %@ cache"
+            "value": "%@ modelli e VM · %@ cache"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "モデル %@ · キャッシュ %@"
+            "value": "モデルと仮想マシン %@ · キャッシュ %@"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Модели: %@ · кэш: %@"
+            "value": "Модели и ВМ %@ · Кэш %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 个模型 · %@ 缓存"
+            "value": "模型和虚拟机 %@ · 缓存 %@"
           }
         }
       }
@@ -38800,55 +39580,55 @@
         }
       }
     },
-    "Docker Data": {
-      "comment": "Clean category for Docker virtual machine data.",
+    "Docker and OrbStack Data": {
+      "comment": "Clean category for Docker and OrbStack virtual machine data.",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Docker-Daten"
+            "value": "Docker- und OrbStack-Daten"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Docker Data"
+            "value": "Docker and OrbStack Data"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Datos de Docker"
+            "value": "Datos de Docker y OrbStack"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Données Docker"
+            "value": "Données de Docker et d’OrbStack"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dati Docker"
+            "value": "Dati di Docker e OrbStack"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dockerデータ"
+            "value": "DockerとOrbStackのデータ"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Данные Docker"
+            "value": "Данные Docker и OrbStack"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Docker 数据"
+            "value": "Docker 和 OrbStack 数据"
           }
         }
       }
@@ -42081,6 +42861,59 @@
         }
       }
     },
+    "XDG Caches": {
+      "comment": "Clean category for cache folders in ~/.cache.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "XDG-Caches"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "XDG Caches"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cachés de XDG"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caches XDG"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cache XDG"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "XDGキャッシュ"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кэши XDG"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "XDG 缓存"
+          }
+        }
+      }
+    },
     "Xcode Archives": {
       "comment": "Clean category for exported app archives.",
       "localizations": {
@@ -43793,43 +44626,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ werden in den Papierkorb bewegt. Modelle müssen erneut heruntergeladen werden; du kannst sie aus dem Papierkorb wiederherstellen."
+            "value": "%@ werden in den Papierkorb bewegt. Modelle und virtuelle Maschinen musst du eventuell erneut laden. Du kannst sie aus dem Papierkorb wiederherstellen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ will be moved to the Trash. You may need to download models and virtual machines again. You can restore them from the Trash."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ se moverán a la papelera. Los modelos deberán descargarse de nuevo; puedes restaurarlos desde la papelera."
+            "value": "Se moverán %@ a la Papelera. Es posible que tengas que volver a descargar los modelos y las máquinas virtuales. Puedes restaurarlos desde la Papelera."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ seront placés dans la corbeille. Les modèles devront être retéléchargés ; vous pouvez les restaurer depuis la corbeille."
+            "value": "%@ seront placés dans la corbeille. Vous devrez peut-être télécharger à nouveau les modèles et les machines virtuelles. Vous pouvez les restaurer depuis la corbeille."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ verranno spostati nel Cestino. I modelli dovranno essere scaricati di nuovo; puoi ripristinarli dal Cestino."
+            "value": "%@ verranno spostati nel Cestino. Potrebbe essere necessario scaricare di nuovo i modelli e le macchine virtuali. Puoi ripristinarli dal Cestino."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ をゴミ箱に入れます。モデルは再ダウンロードが必要です。ゴミ箱から復元できます。"
+            "value": "%@をゴミ箱に移動します。モデルや仮想マシンは再ダウンロードが必要になる場合があります。ゴミ箱から復元できます。"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ будут перемещены в Корзину. Модели потребуется скачать заново; их можно восстановить из Корзины."
+            "value": "В Корзину будет перемещено %@. Возможно, модели и виртуальные машины придётся скачать заново. Их можно восстановить из Корзины."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 将被移到废纸篓。模型需要重新下载；你可以从废纸篓恢复它们。"
+            "value": "%@ 将移到废纸篓。你可能需要重新下载模型和虚拟机。你可以从废纸篓恢复它们。"
           }
         }
       }
@@ -43887,43 +44726,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Caches + Modelle"
+            "value": "Caches, Modelle und VMs"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caches, models & VMs"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cachés + modelos"
+            "value": "Cachés, modelos y VM"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Caches + modèles"
+            "value": "Caches, modèles et VM"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cache + modelli"
+            "value": "Cache, modelli e VM"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "キャッシュ + モデル"
+            "value": "キャッシュ、モデル、仮想マシン"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Кэши + модели"
+            "value": "Кэш, модели и ВМ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "缓存 + 模型"
+            "value": "缓存、模型和虚拟机"
           }
         }
       }
@@ -44028,43 +44873,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Modelle können nicht entfernt werden, während das Tool läuft. Beende es zuerst."
+            "value": "Beende das Tool, bevor du Modelle oder virtuelle Maschinen entfernst."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit the tool before removing models or virtual machines."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Los modelos no pueden eliminarse mientras la herramienta está en ejecución. Ciérrala primero."
+            "value": "Cierra la herramienta antes de eliminar modelos o máquinas virtuales."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Les modèles ne peuvent pas être supprimés tant que l'outil est en cours d'exécution. Quittez-le d'abord."
+            "value": "Quittez l’outil avant de supprimer des modèles ou des machines virtuelles."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "I modelli non possono essere rimossi mentre lo strumento è in esecuzione. Chiudilo prima."
+            "value": "Chiudi lo strumento prima di rimuovere modelli o macchine virtuali."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ツールの実行中はモデルを削除できません。先に終了してください。"
+            "value": "モデルや仮想マシンを削除する前にツールを終了してください。"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Модели нельзя удалить, пока инструмент запущен. Сначала завершите его."
+            "value": "Перед удалением моделей или виртуальных машин закройте приложение."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "工具运行时无法移除模型。请先退出它。"
+            "value": "移除模型或虚拟机前，请先退出工具。"
           }
         }
       }
