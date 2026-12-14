@@ -774,6 +774,20 @@ private extension ContentView {
                 model: appModel.systemMonitor,
                 close: { appModel.selectTool(nil) }
             )
+        case .diskDiagnosis:
+            DiskDiagnosisView(
+                model: appModel.diskDiagnosis,
+                highlights: appModel.diskChangeHighlights,
+                hasComparison: appModel.scanComparison != nil,
+                revealInFinder: { url in
+                    appModel.revealTargetInFinder(ScanTarget(url: url))
+                },
+                scanFolder: { url in
+                    appModel.startScan(ScanTarget(url: url))
+                },
+                compareSaved: { appModel.compareScanSnapshots() },
+                close: { appModel.selectTool(nil) }
+            )
         case .largeFiles:
             LargeFilesView(
                 model: appModel.largeFiles,
@@ -785,6 +799,17 @@ private extension ContentView {
                 },
                 trash: { urls in
                     await appModel.trashFiles(urls)
+                },
+                close: { appModel.selectTool(nil) }
+            )
+        case .projects:
+            ProjectsView(
+                model: appModel.projects,
+                revealInFinder: { url in
+                    appModel.revealTargetInFinder(ScanTarget(url: url))
+                },
+                scanFolder: { url in
+                    appModel.startScan(ScanTarget(url: url))
                 },
                 close: { appModel.selectTool(nil) }
             )
