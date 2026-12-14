@@ -24,6 +24,7 @@ nonisolated enum CleanRisk: String, CaseIterable, Comparable, Sendable {
 
 nonisolated enum CleanCategoryID: String, CaseIterable, Sendable {
     case userCaches
+    case xdgCaches
     case browserCaches
     case systemLogs
     case xcodeDerivedData
@@ -41,7 +42,7 @@ nonisolated enum CleanCategoryID: String, CaseIterable, Sendable {
 
     nonisolated var risk: CleanRisk {
         switch self {
-        case .userCaches, .browserCaches, .systemLogs, .xcodeDerivedData, .packageCaches, .buildArtifacts:
+        case .userCaches, .xdgCaches, .browserCaches, .systemLogs, .xcodeDerivedData, .packageCaches, .buildArtifacts:
             .safe
         case .oldDownloads, .duplicateDownloads, .largeOldFiles, .duplicateFiles, .dependencies, .trackedBuildOutput:
             .review
@@ -124,18 +125,25 @@ nonisolated enum CleanScanner {
         "Yarn", "Homebrew", "pip"
     ]
 
+    private nonisolated static let packageCachePaths = [
+        ".npm/_cacache", ".npm/_npx", ".cache/uv", ".bun/install/cache",
+        "Library/Caches/Yarn", "Library/Caches/Homebrew", "Library/Caches/pip",
+        "Library/pnpm/store", ".yarn/berry/cache", ".cargo/registry",
+        ".gradle/caches", ".m2/repository", "go/pkg/mod"
+    ]
+
     nonisolated static func packageCacheRoots(home: URL) -> [URL] {
-        [
-            home.appendingPathComponent(".npm/_cacache"),
-            home.appendingPathComponent("Library/Caches/Yarn"),
-            home.appendingPathComponent("Library/Caches/Homebrew"),
-            home.appendingPathComponent("Library/Caches/pip"),
-            home.appendingPathComponent("Library/pnpm/store"),
-            home.appendingPathComponent(".yarn/berry/cache"),
-            home.appendingPathComponent(".cargo/registry"),
-            home.appendingPathComponent(".gradle/caches")
-        ]
+        packageCachePaths.map { home.appendingPathComponent($0) }
     }
+
+    // Reserve the whole top-level folder even when a catalog entry owns only a subtree.
+    private nonisolated static let reservedXDGNames: Set<String> = {
+        let paths = packageCachePaths + AIToolCatalog.tools.flatMap(\.locations).map(\.path)
+        return Set(paths.compactMap { path in
+            guard path.hasPrefix(".cache/") else { return nil }
+            return path.dropFirst(".cache/".count).split(separator: "/").first?.lowercased()
+        })
+    }()
 
     nonisolated static func scan(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -171,6 +179,21 @@ nonisolated enum CleanScanner {
             }
         }
         results.append(CleanCategoryResult(id: .userCaches, items: sorted(userCacheItems)))
+
+        var xdgItems: [CleanItem] = []
+        let xdgChildren = try? FileManager.default.contentsOfDirectory(
+            at: home.appendingPathComponent(".cache"),
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+        )
+        for child in xdgChildren ?? [] {
+            guard !reservedXDGNames.contains(child.lastPathComponent.lowercased()),
+                  (try? child.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            else { continue }
+            if let item = try makeItem(child, category: .xdgCaches, tick: tick) {
+                xdgItems.append(item)
+            }
+        }
+        results.append(CleanCategoryResult(id: .xdgCaches, items: sorted(xdgItems)))
 
         // Browser caches: one item per browser cache root.
         var browserItems: [CleanItem] = []
@@ -224,7 +247,10 @@ nonisolated enum CleanScanner {
         }
         results.append(CleanCategoryResult(id: .xcodeArchives, items: sorted(archiveItems)))
 
-        results.append(try directoryCategory(.dockerData, roots: [home.appendingPathComponent("Library/Containers/com.docker.docker/Data/vms")], tick: tick))
+        results.append(try directoryCategory(.dockerData, roots: [
+            home.appendingPathComponent("Library/Containers/com.docker.docker/Data/vms"),
+            home.appendingPathComponent("Library/Group Containers/HUAQ24HBR6.dev.orbstack/data")
+        ], tick: tick))
 
         // Build artifacts and dependencies inside user-defined developer roots.
         var runningTools: [String] = []

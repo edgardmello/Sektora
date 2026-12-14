@@ -461,6 +461,8 @@ extension CleanCategoryID {
         switch self {
         case .userCaches:
             String(localized: "User Caches", comment: "Clean category for per-app caches.")
+        case .xdgCaches:
+            String(localized: "XDG Caches", comment: "Clean category for cache folders in ~/.cache.")
         case .browserCaches:
             String(localized: "Browser Caches", comment: "Clean category for browser caches.")
         case .systemLogs:
@@ -482,7 +484,7 @@ extension CleanCategoryID {
         case .xcodeArchives:
             String(localized: "Xcode Archives", comment: "Clean category for Xcode app archives.")
         case .dockerData:
-            String(localized: "Docker Data", comment: "Clean category for Docker virtual machine data.")
+            String(localized: "Docker and OrbStack Data", comment: "Clean category for Docker and OrbStack virtual machine data.")
         case .buildArtifacts:
             String(localized: "Build Artifacts", comment: "Clean category for regenerable build output in developer projects.")
         case .dependencies:
@@ -494,7 +496,7 @@ extension CleanCategoryID {
 
     var symbolName: String {
         switch self {
-        case .userCaches: "internaldrive"
+        case .userCaches, .xdgCaches: "internaldrive"
         case .browserCaches: "globe"
         case .systemLogs: "doc.text"
         case .xcodeDerivedData: "hammer"

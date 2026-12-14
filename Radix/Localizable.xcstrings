@@ -38800,55 +38800,55 @@
         }
       }
     },
-    "Docker Data": {
-      "comment": "Clean category for Docker virtual machine data.",
+    "Docker and OrbStack Data": {
+      "comment": "Clean category for Docker and OrbStack virtual machine data.",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Docker-Daten"
+            "value": "Docker- und OrbStack-Daten"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Docker Data"
+            "value": "Docker and OrbStack Data"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Datos de Docker"
+            "value": "Datos de Docker y OrbStack"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Données Docker"
+            "value": "Données de Docker et d’OrbStack"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dati Docker"
+            "value": "Dati di Docker e OrbStack"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dockerデータ"
+            "value": "DockerとOrbStackのデータ"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Данные Docker"
+            "value": "Данные Docker и OrbStack"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Docker 数据"
+            "value": "Docker 和 OrbStack 数据"
           }
         }
       }
@@ -42077,6 +42077,59 @@
           "stringUnit": {
             "state": "translated",
             "value": "用户缓存"
+          }
+        }
+      }
+    },
+    "XDG Caches": {
+      "comment": "Clean category for cache folders in ~/.cache.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "XDG-Caches"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "XDG Caches"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cachés de XDG"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caches XDG"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cache XDG"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "XDGキャッシュ"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кэши XDG"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "XDG 缓存"
           }
         }
       }

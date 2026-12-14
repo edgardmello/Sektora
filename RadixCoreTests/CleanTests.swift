@@ -29,7 +29,7 @@ struct CleanScannerTests {
 
     @Test
     func mapsEveryCategoryToItsRiskGroup() {
-        let safe: [CleanCategoryID] = [.userCaches, .browserCaches, .systemLogs, .xcodeDerivedData, .packageCaches, .buildArtifacts]
+        let safe: [CleanCategoryID] = [.userCaches, .xdgCaches, .browserCaches, .systemLogs, .xcodeDerivedData, .packageCaches, .buildArtifacts]
         let review: [CleanCategoryID] = [.oldDownloads, .duplicateDownloads, .largeOldFiles, .duplicateFiles, .dependencies, .trackedBuildOutput]
         let care: [CleanCategoryID] = [.iosBackups, .xcodeArchives, .dockerData]
         for id in safe { #expect(id.risk == .safe) }
@@ -106,6 +106,55 @@ struct CleanScannerTests {
         #expect(package.items.contains { $0.url.lastPathComponent == "Homebrew" })
         #expect(package.items.allSatisfy { $0.allocatedSize >= 4_096 })
         #expect(result(results, .userCaches).items.map(\.name) == ["com.example.app"])
+    }
+
+    @Test
+    func xdgCachesExcludePackageAndAIToolFolders() async throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let packages = [".cache/uv", ".npm/_npx", ".bun/install/cache", ".m2/repository", "go/pkg/mod"]
+        for path in packages {
+            try write(4_096, to: home.appendingPathComponent(path + "/nested/file"))
+        }
+        let cache = home.appendingPathComponent(".cache")
+        for name in ["huggingface", "lm-studio", "gpt4all", "llama.cpp", "uv-tools", ".example"] {
+            try write(4_096, to: cache.appendingPathComponent(name + "/nested/file"))
+        }
+        try write(4_096, to: cache.appendingPathComponent("loose-file"))
+        try FileManager.default.createSymbolicLink(
+            at: cache.appendingPathComponent("alias"), withDestinationURL: cache.appendingPathComponent("uv")
+        )
+
+        let results = try await CleanScanner.scan(home: home).categories
+        let packageItems = result(results, .packageCaches).items
+        #expect(packageItems.map { $0.url.path }.sorted() == packages.map { home.appendingPathComponent($0).path }.sorted())
+        let xdg = result(results, .xdgCaches)
+        #expect(xdg.items.map(\.name).sorted() == [".example", "uv-tools"])
+        #expect(xdg.items.allSatisfy { $0.category == .xdgCaches })
+        #expect(results.flatMap(\.items).count == packages.count + 2)
+    }
+
+    @Test
+    func orbStackImageUsesAllocatedBytesAlongsideDockerVMs() async throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try write(4_096, to: home.appendingPathComponent("Library/Containers/com.docker.docker/Data/vms/0/disk"))
+        let image = home.appendingPathComponent("Library/Group Containers/HUAQ24HBR6.dev.orbstack/data/data.img.raw")
+        try write(4_096, to: image)
+        let handle = try FileHandle(forWritingTo: image)
+        try handle.truncate(atOffset: 256 * 1024 * 1024)
+        try handle.close()
+        var info = stat()
+        try #require(stat(image.path, &info) == 0)
+        let allocated = Int64(info.st_blocks) * 512
+        try #require(allocated > 0 && allocated < info.st_size)
+
+        let results = try await CleanScanner.scan(home: home).categories
+        let docker = result(results, .dockerData)
+        #expect(docker.items.map(\.name).sorted() == ["0", "data.img.raw"])
+        let item = try #require(docker.items.first { $0.name == "data.img.raw" })
+        #expect(item.category == .dockerData)
+        #expect(item.allocatedSize == allocated)
     }
 
     @Test
