@@ -24,6 +24,7 @@ struct CleanView: View {
                 HStack {
                     ProgressView().controlSize(.small)
                     Text(verbatim: command.display)
+                    Button(String(localized: "Cancel")) { model.cancelCleanup() }
                 }.padding(.top, 8)
             } else if let result = model.cleanupResult {
                 Text(result.message).padding(.top, 8)
@@ -395,7 +396,9 @@ struct CleanView: View {
                         Text(String(localized: "VM size only. Prune build cache only.")).font(.caption)
                     }
                     if !model.availableCommands.contains(command) {
-                        Text(String(format: String(localized: "%@ not found"), command.tool))
+                        Text(command == .npx
+                            ? String(localized: "npm with support for npm cache npx rm is required.")
+                            : String(format: String(localized: "%@ not found"), command.tool))
                             .font(.caption).foregroundStyle(.orange)
                     } else if isReadOnly() {
                         Text(FileActionError.readOnlyMode.localizedDescription).font(.caption)
@@ -577,6 +580,10 @@ private extension CacheCleanupExecutor.Result {
             return String(localized: "Cleanup finished. Free space could not be measured.")
         case .unavailable:
             return String(localized: "Tool or cache unavailable.")
+        case .cancelled:
+            return String(localized: "Cleanup cancelled.")
+        case .timedOut:
+            return String(localized: "Cleanup timed out and was stopped.")
         case .failed:
             return String(localized: "Cleanup failed. Check that the tool is ready.")
         }

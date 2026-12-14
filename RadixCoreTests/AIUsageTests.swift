@@ -28,6 +28,19 @@ struct AIToolCatalogTests {
     }
 
     @Test
+    func claudeStartedAfterScanBlocksBothVMsAtMoveTime() throws {
+        let claude = try #require(AIToolCatalog.tool(id: "claude"))
+        let processes = [SystemProcessInfo(pid: 42, name: "Claude", executablePath: "/Applications/Claude.app/Contents/MacOS/Claude")]
+        for entry in claude.locations where entry.category == .models {
+            let vm = AIUsageLocation(toolID: claude.id, url: URL(filePath: entry.path),
+                                     category: .models, allocatedSize: 1, fileCount: 1)
+            #expect(AIUsageCleanup.canTrash(vm, toolRunning: false))
+            #expect(!AIUsageCleanup.canMoveNow(vm) { processes })
+            #expect(!AIUsageCleanup.canMoveNow(vm) { [] })
+        }
+    }
+
+    @Test
     func testCatalogHasUniqueStableIdentifiers() {
         let ids = AIToolCatalog.tools.map(\.id)
         #expect(Set(ids).count == ids.count)

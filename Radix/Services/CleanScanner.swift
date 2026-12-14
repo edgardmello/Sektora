@@ -182,13 +182,16 @@ nonisolated enum CleanScanner {
         results.append(CleanCategoryResult(id: .userCaches, items: sorted(userCacheItems)))
 
         var xdgItems: [CleanItem] = []
-        let xdgChildren = try? FileManager.default.contentsOfDirectory(
-            at: home.appendingPathComponent(".cache"),
+        let xdgRoot = home.appendingPathComponent(".cache")
+        let scanXDG = (try? xdgRoot.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == false
+        let xdgChildren = scanXDG ? try? FileManager.default.contentsOfDirectory(
+            at: xdgRoot,
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
-        )
+        ) : nil
         for child in xdgChildren ?? [] {
             guard !reservedXDGNames.contains(child.lastPathComponent.lowercased()),
-                  (try? child.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+                  let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  values.isSymbolicLink == false, values.isDirectory == true
             else { continue }
             if let item = try makeItem(child, category: .xdgCaches, tick: tick) {
                 xdgItems.append(item)
@@ -212,6 +215,7 @@ nonisolated enum CleanScanner {
         // Package manager caches: each root is a single regenerable item.
         var packageItems: [CleanItem] = []
         for path in packageCachePaths {
+            if !scanXDG && path.hasPrefix(".cache/") { continue }
             let command: CacheCleanup? = switch path {
             case ".npm/_cacache": .npm
             case ".npm/_npx": .npx
@@ -256,21 +260,22 @@ nonisolated enum CleanScanner {
         }
         results.append(CleanCategoryResult(id: .xcodeArchives, items: sorted(archiveItems)))
 
-        let vms = home.appendingPathComponent("Library/Containers/com.docker.docker/Data/vms")
+        let (vms, orbData) = CleanScanExclusions.vmRoots(home: home)
         var dockerItems = try immediateChildren(of: vms).compactMap {
             try makeItem($0, category: .dockerData, command: .docker, tick: tick)
         }
-        let image = home.appendingPathComponent("Library/Group Containers/HUAQ24HBR6.dev.orbstack/data/data.img.raw")
+        let image = orbData.appendingPathComponent("data.img.raw")
         if let item = try makeItem(image, category: .dockerData, command: .orbStack, tick: tick) {
             dockerItems.append(item)
         }
         results.append(CleanCategoryResult(id: .dockerData, items: sorted(dockerItems)))
 
         // Build artifacts and dependencies inside user-defined developer roots.
+        let exclusions = CleanScanExclusions([vms, orbData] + packageItems.map(\.url))
         var runningTools: [String] = []
         if !devRoots.isEmpty {
             let base = examined
-            let builds = try await BuildArtifactScanner.scan(roots: devRoots, processes: processes) { count in
+            let builds = try await BuildArtifactScanner.scan(roots: devRoots, processes: processes, exclusions: exclusions) { count in
                 progress?(base + count)
             }
             runningTools = builds.runningTools
@@ -291,16 +296,15 @@ nonisolated enum CleanScanner {
         // are excluded so nothing is counted or trashed twice.
         var alreadyOffered = Set(oldItems.map { $0.url.standardizedFileURL })
         alreadyOffered.formUnion(duplicateDownloadItems.map { $0.url.standardizedFileURL })
-        alreadyOffered.formUnion(dockerItems.map { $0.url.standardizedFileURL })
         let personalRoots = CleanDevRoots.normalized(devRoots.map(\.path)) + [downloads]
-        let largeOld = try largeOldItems(in: personalRoots, now: now, excluding: alreadyOffered, tick: tick)
+        let largeOld = try largeOldItems(in: personalRoots, now: now, excluding: alreadyOffered, exclusions: exclusions, tick: tick)
         results.append(CleanCategoryResult(id: .largeOldFiles, items: largeOld))
 
         // Extended duplicates across the same roots (>=1 MB), keeping the newest
         // copy and excluding files already offered above so nothing counts twice.
         var duplicateExclusions = alreadyOffered
         duplicateExclusions.formUnion(largeOld.map { $0.url.standardizedFileURL })
-        let duplicateFiles = try extendedDuplicateItems(in: personalRoots, excluding: duplicateExclusions, tick: tick)
+        let duplicateFiles = try extendedDuplicateItems(in: personalRoots, excluding: duplicateExclusions, exclusions: exclusions, tick: tick)
         results.append(CleanCategoryResult(id: .duplicateFiles, items: duplicateFiles))
 
         progress?(examined)
@@ -422,12 +426,13 @@ nonisolated enum CleanScanner {
     private nonisolated static func prunedRegularFiles(
         in roots: [URL],
         minSize: Int64,
+        exclusions: CleanScanExclusions,
         tick: () throws -> Void
     ) throws -> [FileRecord] {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .contentModificationDateKey]
         var records: [FileRecord] = []
         var seen: Set<String> = []
-        for root in roots {
+        for root in exclusions.allowedRoots(roots) {
             try Task.checkCancellation()
             guard FileManager.default.fileExists(atPath: root.path) else { continue }
             guard let enumerator = FileManager.default.enumerator(
@@ -442,7 +447,7 @@ nonisolated enum CleanScanner {
                     continue
                 }
                 if values.isDirectory == true {
-                    if BuildArtifactScanner.isArtifactDirectoryName(url.lastPathComponent) {
+                    if BuildArtifactScanner.isArtifactDirectoryName(url.lastPathComponent) || exclusions.contains(url) {
                         enumerator.skipDescendants()
                     }
                     continue
@@ -468,10 +473,11 @@ nonisolated enum CleanScanner {
         minSize: Int64 = largeFileSize,
         maxAge: TimeInterval = largeFileAge,
         excluding: Set<URL> = [],
+        exclusions: CleanScanExclusions = .virtualMachines(),
         tick: () throws -> Void
     ) throws -> [CleanItem] {
         let cutoff = now.addingTimeInterval(-maxAge)
-        let files = try prunedRegularFiles(in: roots, minSize: minSize, tick: tick)
+        let files = try prunedRegularFiles(in: roots, minSize: minSize, exclusions: exclusions, tick: tick)
         let items = files
             .filter { ($0.modifiedAt ?? now) < cutoff && !excluding.contains($0.url.standardizedFileURL) }
             .map { CleanItem(url: $0.url, name: $0.url.lastPathComponent, allocatedSize: $0.size, modifiedAt: $0.modifiedAt, category: .largeOldFiles) }
@@ -485,9 +491,10 @@ nonisolated enum CleanScanner {
         in roots: [URL],
         minSize: Int64 = duplicateFileMinSize,
         excluding: Set<URL> = [],
+        exclusions: CleanScanExclusions = .virtualMachines(),
         tick: () throws -> Void
     ) throws -> [CleanItem] {
-        let candidates = try prunedRegularFiles(in: roots, minSize: minSize, tick: tick)
+        let candidates = try prunedRegularFiles(in: roots, minSize: minSize, exclusions: exclusions, tick: tick)
         return try duplicateItems(in: candidates, category: .duplicateFiles, tick: tick)
             .filter { !excluding.contains($0.url.standardizedFileURL) }
     }

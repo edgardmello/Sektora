@@ -135,6 +135,115 @@ struct CleanScannerTests {
         #expect(results.flatMap(\.items).count == packages.count + 2)
     }
 
+    @Test
+    func developerScansPruneVMRootsAndNestedSelections() async throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let docker = home.appendingPathComponent("Library/Containers/com.docker.docker/Data/vms")
+        let orb = home.appendingPathComponent("Library/Group Containers/HUAQ24HBR6.dev.orbstack/data")
+        let old = Date().addingTimeInterval(-CleanScanner.largeFileAge - 3600)
+        for root in [docker, orb] {
+            try write(2_097_152, to: root.appendingPathComponent("0/data/Docker.raw"), modifiedAt: old)
+            try write(4096, to: root.appendingPathComponent("0/package.json"))
+            try write(4096, to: root.appendingPathComponent("0/node_modules/pkg"))
+        }
+        try write(4096, to: orb.appendingPathComponent("data.img.raw"))
+        let roots = [home, docker.appendingPathComponent("0"), orb]
+        let scan = try await CleanScanner.scan(home: home, devRoots: roots, processes: [])
+        #expect(scan.categories.flatMap(\.items).allSatisfy { $0.category == .dockerData })
+        let oldItems = try CleanScanner.largeOldItems(
+            in: roots, now: Date(), minSize: 1, exclusions: .init([docker, orb]), tick: {}
+        )
+        #expect(oldItems.isEmpty)
+        let large = try await LargeFilesScanner.scan(
+            roots: roots, minimumSize: 1, exclusions: .virtualMachines(home: home)
+        )
+        #expect(large.isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func xdgSymlinksNeverExposeApplicationData(linkRoot: Bool) async throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let data = home.appendingPathComponent("Library/Application Support/Claude")
+        for name in ["IndexedDB", "Local Storage", "uv"] {
+            try write(4096, to: data.appendingPathComponent(name + "/state"))
+        }
+        let cache = home.appendingPathComponent(".cache")
+        if linkRoot {
+            try FileManager.default.createSymbolicLink(at: cache, withDestinationURL: data)
+        } else {
+            try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+            for name in ["alias", "uv"] {
+                try FileManager.default.createSymbolicLink(at: cache.appendingPathComponent(name), withDestinationURL: data)
+            }
+        }
+        let scan = try await CleanScanner.scan(home: home)
+        #expect(scan.categories.flatMap(\.items).isEmpty)
+    }
+
+    @Test
+    func developerHomeDoesNotCountNpxDependenciesTwice() async throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let nested = home.appendingPathComponent(".npm/_npx/id")
+        for root in [nested, home.appendingPathComponent("project")] {
+            try write(4096, to: root.appendingPathComponent("package.json"))
+            try write(4096, to: root.appendingPathComponent("node_modules/pkg"))
+        }
+        let scan = try await CleanScanner.scan(home: home, devRoots: [home, nested], processes: [])
+        #expect(result(scan.categories, .packageCaches).items.map(\.name) == ["_npx"])
+        #expect(result(scan.categories, .dependencies).items.map { $0.projectRoot?.lastPathComponent } == ["project"])
+    }
+
+    @Test
+    func brewDisablesOrphanRemoval() {
+        let env = CacheCleanup.brew.environment(for: URL(fileURLWithPath: "/fixture"))
+        #expect(env["HOMEBREW_NO_AUTOREMOVE"] == "1")
+        #expect(env["HOMEBREW_CACHE"] == "/fixture")
+    }
+
+    @Test
+    func discoversManagedNodeBinsInNumericOrderAndChecksNpxSupport() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let paths = [".nvm/versions/node/v9.0/bin", ".nvm/versions/node/v22.0/bin",
+                     ".local/share/mise/shims", ".local/share/mise/installs/node/20/bin", ".volta/bin", "custom"]
+        for path in paths {
+            let npm = home.appendingPathComponent(path + "/npm")
+            try write(4096, to: npm)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: npm.path)
+        }
+        let dirs = CacheCleanup.searchDirectories(home: home, path: home.path + "/custom:.:relative")
+            .filter { $0.hasPrefix(home.path) }
+        #expect(Set(dirs) == Set(paths.map { home.path + "/" + $0 }))
+        let versionDirs = dirs.filter { $0.contains("/.nvm/") }
+        let npm = try #require(CacheCleanup.npm.executable(in: versionDirs))
+        #expect(npm.path.hasSuffix("v22.0/bin/npm"))
+        let source = npm.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("lib/commands/cache.js")
+        try write(4096, to: source)
+        #expect(CacheCleanup.npx.executable(in: versionDirs) == nil)
+        try Data("static usage = ['npx rm [<key>...]']".utf8).write(to: source)
+        #expect(CacheCleanup.npx.executable(in: versionDirs) == npm)
+    }
+
+    @Test
+    func timeoutStopsHarmlessProcess() async throws {
+        await #expect(throws: CacheCleanupExecutor.ProcessError.timeout) {
+            try await CacheCleanupExecutor.runProcess(URL(filePath: "/bin/sleep"), ["30"], [:], timeout: .milliseconds(50))
+        }
+    }
+
+    @Test
+    func cancellationStopsHarmlessProcess() async throws {
+        let task = Task {
+            try await CacheCleanupExecutor.runProcess(URL(filePath: "/bin/sleep"), ["30"], [:])
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
     @Test @MainActor
     func toolCachesNeverJoinTrashSelectionOrRunDuringScanOrReadOnlyMode() async throws {
         let home = try makeHome()
@@ -164,7 +273,7 @@ struct CleanScannerTests {
     }
 
     @Test
-    func commandMeasuresFreeBytesAndHandlesMissingToolAndFailure() throws {
+    func commandMeasuresFreeBytesAndHandlesMissingToolAndFailure() async throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let url = home.appendingPathComponent(".cache/uv", isDirectory: true)
@@ -183,15 +292,15 @@ struct CleanScannerTests {
                 return 0
             }
         )
-        #expect(executor.execute(item) == .unavailable)
+        #expect(await executor.execute(item) == .unavailable)
         #expect(!ran.withLock { $0 })
         executor.resolve = { _ in URL(fileURLWithPath: "/fake/uv") }
-        #expect(executor.execute(item) == .completed(gain: 100))
-        #expect(executor.execute(item) == .completed(gain: 0))
+        #expect(await executor.execute(item) == .completed(gain: 100))
+        #expect(await executor.execute(item) == .completed(gain: 0))
         executor.freeBytes = { _ in nil }
-        #expect(executor.execute(item) == .completed(gain: nil))
+        #expect(await executor.execute(item) == .completed(gain: nil))
         executor.run = { _, _, _ in 1 }
-        #expect(executor.execute(item) == .failed)
+        #expect(await executor.execute(item) == .failed)
     }
 
     @Test

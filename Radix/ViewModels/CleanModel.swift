@@ -18,6 +18,7 @@ final class CleanModel: ObservableObject {
     @Published private(set) var availableCommands: Set<CacheCleanup> = []
     private let executor: CacheCleanupExecutor
     let devRootsStore: CleanDevRootsStore
+    private var cleanupTask: Task<CacheCleanupExecutor.Result, Never>?
     private var scanTask: Task<Void, Never>?
 
     init(devRootsStore: CleanDevRootsStore = CleanDevRootsStore(), executor: CacheCleanupExecutor = .init()) {
@@ -26,6 +27,7 @@ final class CleanModel: ObservableObject {
     }
 
     deinit {
+        cleanupTask?.cancel()
         scanTask?.cancel()
     }
 
@@ -58,11 +60,18 @@ final class CleanModel: ObservableObject {
               categories.contains(where: { $0.items.contains(item) }) else { return }
         runningCommand = command
         cleanupResult = nil
-        cleanupResult = await Task.detached(priority: .userInitiated) { [executor] in
-            executor.execute(item)
-        }.value
+        let task = Task.detached(priority: .userInitiated) { [executor] in
+            await executor.execute(item)
+        }
+        cleanupTask = task
+        cleanupResult = await task.value
+        cleanupTask = nil
         runningCommand = nil
         refresh()
+    }
+
+    func cancelCleanup() {
+        cleanupTask?.cancel()
     }
 
     /// Runs a full clean scan. Replaces any in-flight scan; keeps previous

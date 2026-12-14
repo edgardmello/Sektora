@@ -2204,13 +2204,15 @@ final class AppModel: ObservableObject {
     /// Moves tool selections (large files, clean candidates) to the Trash and
     /// returns the URLs actually moved. Safety-blocked or failed URLs stay in
     /// place. Read-only mode blocks the whole batch.
-    func trashFiles(_ urls: [URL]) async -> [URL] {
+    func trashFiles(
+        _ urls: [URL], canMove: @escaping @Sendable (URL) -> Bool = { _ in true }
+    ) async -> [URL] {
         guard !isReadOnlyMode, !urls.isEmpty else { return [] }
         let policy = TrashSafetyPolicy.live()
         return await Task.detached(priority: .userInitiated) {
             var moved: [URL] = []
             for url in urls {
-                guard policy.blockReason(for: url) == nil else { continue }
+                guard policy.blockReason(for: url) == nil, canMove(url) else { continue }
                 var resultingURL: NSURL?
                 do {
                     try FileManager.default.trashItem(at: url, resultingItemURL: &resultingURL)
