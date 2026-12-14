@@ -4,3 +4,4 @@ xcuserdata/
 Radix.xcodeproj/xcuserdata/
 Sparkle-*/
 releases/
+.DS_Store
