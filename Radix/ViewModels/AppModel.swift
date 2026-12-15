@@ -195,6 +195,15 @@ final class AppModel: ObservableObject {
         set { comparisonFlow.setScanComparison(newValue) }
     }
 
+    /// "What explains the drop" highlights for the diagnosis screen, derived from
+    /// the currently loaded scan comparison (reusing the comparison service).
+    var diskChangeHighlights: DiskChangeHighlights {
+        DiskChangeHighlightsBuilder.build(
+            from: scanComparison,
+            downloadsPath: FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first?.path
+        )
+    }
+
     var pendingComparisonSetup: ScanComparisonSetup? {
         get { comparisonFlow.pendingComparisonSetup }
         set { comparisonFlow.pendingComparisonSetup = newValue }
@@ -236,10 +245,23 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var activeTool: WorkspaceTool?
     let clean = CleanModel()
+    let projects = ProjectsModel()
     let aiUsage = AIUsageModel()
     let folderInsights = FolderInsightsModel()
     let largeFiles = LargeFilesModel()
     let systemMonitor = SystemMonitorModel()
+    /// Lightweight per-disk free-space history + low-space alert. Sampling runs
+    /// alongside the system monitor, independent of the full scan engine. When a
+    /// disk crosses below its threshold the alert opens this diagnosis screen.
+    lazy var diskDiagnosis: DiskDiagnosisModel = {
+        let model = DiskDiagnosisModel()
+        model.onAlert = { [weak self] diskID in
+            guard let self else { return }
+            self.selectTool(.diskDiagnosis)
+            self.diskDiagnosis.selectDisk(diskID)
+        }
+        return model
+    }()
     private var menuBarHealthEnabled = false
 
     private let dependencies: AppDependencies
@@ -2253,10 +2275,12 @@ final class AppModel: ObservableObject {
     }
 
     private func updateSystemMonitorActivity() {
-        if activeTool == .systemMonitor || menuBarHealthEnabled {
+        if activeTool == .systemMonitor || activeTool == .diskDiagnosis || menuBarHealthEnabled {
             systemMonitor.start()
+            diskDiagnosis.start()
         } else {
             systemMonitor.stop()
+            diskDiagnosis.stop()
         }
     }
 

@@ -6,6 +6,8 @@ nonisolated enum WorkspaceTool: String, CaseIterable, Identifiable, Sendable {
     case largeFiles
     case aiUsage
     case systemMonitor
+    case diskDiagnosis
+    case projects
 
     nonisolated var id: String { rawValue }
 
@@ -27,6 +29,10 @@ nonisolated enum WorkspaceTool: String, CaseIterable, Identifiable, Sendable {
             String(localized: "Large Files", comment: "Sidebar tool listing the biggest files above a size threshold.")
         case .systemMonitor:
             String(localized: "System Monitor", comment: "Sidebar tool showing live system statistics.")
+        case .diskDiagnosis:
+            String(localized: "Why Did My Disk Fill Up?", comment: "Sidebar tool diagnosing free-space loss over time.")
+        case .projects:
+            String(localized: "Projects", comment: "Sidebar tool locating scattered Git projects and comparing copies.")
         }
     }
 
@@ -40,6 +46,10 @@ nonisolated enum WorkspaceTool: String, CaseIterable, Identifiable, Sendable {
             String(localized: "Biggest files, one batch", comment: "Subtitle for the Large Files sidebar tool.")
         case .systemMonitor:
             String(localized: "Live CPU, memory & network", comment: "Subtitle for the System Monitor sidebar tool.")
+        case .diskDiagnosis:
+            String(localized: "Free space over time & what grew", comment: "Subtitle for the disk diagnosis sidebar tool.")
+        case .projects:
+            String(localized: "Scattered copies & reclaimable builds", comment: "Subtitle for the Projects sidebar tool.")
         }
     }
 
@@ -49,6 +59,8 @@ nonisolated enum WorkspaceTool: String, CaseIterable, Identifiable, Sendable {
         case .aiUsage: "sparkles"
         case .largeFiles: "doc.text.magnifyingglass"
         case .systemMonitor: "gauge.with.dots.needle.67percent"
+        case .diskDiagnosis: "internaldrive"
+        case .projects: "folder.badge.gearshape"
         }
     }
 }

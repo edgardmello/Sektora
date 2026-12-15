@@ -1,0 +1,160 @@
+import Foundation
+
+/// One lightweight free-space reading for a logical disk. `freeBytes` is the
+/// effective free space the volume reports; `importantUsageBytes` is macOS's
+/// larger estimate of space available for important writes (it may include
+/// purgeable content). The two are intentionally kept distinct.
+nonisolated struct DiskSpaceSample: Codable, Hashable, Sendable, Identifiable {
+    let diskID: String
+    let displayName: String
+    let mountPath: String
+    let totalBytes: Int64
+    let freeBytes: Int64
+    let importantUsageBytes: Int64?
+    let isInternal: Bool
+    let sampledAt: Date
+
+    var id: String { "\(diskID)|\(sampledAt.timeIntervalSince1970)" }
+}
+
+/// A raw per-volume reading before logical-disk grouping. Kept separate from
+/// `DiskSpaceSample` so the APFS-container collapsing rule is pure and testable
+/// without touching real disks.
+nonisolated struct VolumeSpaceReading: Hashable, Sendable {
+    let volumeUUID: String?
+    let name: String
+    let mountPath: String
+    let totalBytes: Int64
+    let freeBytes: Int64
+    let importantUsageBytes: Int64?
+    let isInternal: Bool
+    let isRootFileSystem: Bool
+}
+
+nonisolated enum DiskSpaceGrouping {
+    /// Stable identity for a logical disk.
+    ///
+    /// The boot APFS container shares its free space between the System volume
+    /// (`/`) and the Data volume (`/System/Volumes/Data`). Reporting both would
+    /// duplicate the same bytes, so every internal boot-container volume collapses
+    /// into a single logical disk. External volumes keep their volume UUID, which
+    /// survives disconnect/reconnect even when the mount path or BSD name changes.
+    static func diskID(for reading: VolumeSpaceReading) -> String {
+        if reading.isInternal
+            && (reading.isRootFileSystem
+                || reading.mountPath == "/"
+                || reading.mountPath.hasPrefix("/System/Volumes/")) {
+            return "internal-boot-container"
+        }
+        if let uuid = reading.volumeUUID, !uuid.isEmpty {
+            return "vol:\(uuid)"
+        }
+        return "path:\(reading.mountPath)"
+    }
+
+    /// Collapses raw volume readings into one sample per logical disk. For the
+    /// boot container the root filesystem volume is the representative (its name
+    /// is the user-facing disk name, e.g. "Macintosh HD"); its free space already
+    /// reflects the shared container.
+    static func logicalDisks(
+        from readings: [VolumeSpaceReading],
+        sampledAt: Date
+    ) -> [DiskSpaceSample] {
+        var grouped: [String: VolumeSpaceReading] = [:]
+        for reading in readings {
+            let key = diskID(for: reading)
+            if let existing = grouped[key] {
+                // Prefer the root filesystem as the boot-container representative.
+                if reading.isRootFileSystem && !existing.isRootFileSystem {
+                    grouped[key] = reading
+                }
+            } else {
+                grouped[key] = reading
+            }
+        }
+        return grouped.values.map { reading in
+            DiskSpaceSample(
+                diskID: diskID(for: reading),
+                displayName: reading.name,
+                mountPath: reading.mountPath,
+                totalBytes: reading.totalBytes,
+                freeBytes: reading.freeBytes,
+                importantUsageBytes: reading.importantUsageBytes,
+                isInternal: reading.isInternal,
+                sampledAt: sampledAt
+            )
+        }
+        .sorted(by: { (a: DiskSpaceSample, b: DiskSpaceSample) -> Bool in
+            a.displayName.localizedStandardCompare(b.displayName) == .orderedAscending
+        })
+    }
+}
+
+/// Bounded, persisted per-disk free-space history. Retention is limited by both
+/// sample count and age so the store stays lightweight regardless of uptime.
+nonisolated struct DiskSpaceHistoryStore: Codable, Sendable {
+    static let maxSamplesPerDisk = 2_000
+    static let maxAge: TimeInterval = 90 * 24 * 60 * 60
+
+    private(set) var samplesByDisk: [String: [DiskSpaceSample]] = [:]
+
+    var diskIDs: [String] { samplesByDisk.keys.sorted() }
+
+    func history(for diskID: String) -> [DiskSpaceSample] {
+        samplesByDisk[diskID] ?? []
+    }
+
+    func latest(for diskID: String) -> DiskSpaceSample? {
+        history(for: diskID).last
+    }
+
+    /// Oldest retained sample — the reference the diagnosis compares against.
+    func reference(for diskID: String) -> DiskSpaceSample? {
+        history(for: diskID).first
+    }
+
+    mutating func record(_ sample: DiskSpaceSample, now: Date = Date()) {
+        var samples = samplesByDisk[sample.diskID] ?? []
+        samples.append(sample)
+        samples.sort(by: { (a: DiskSpaceSample, b: DiskSpaceSample) -> Bool in a.sampledAt < b.sampledAt })
+        let cutoff = now.addingTimeInterval(-Self.maxAge)
+        samples = samples.filter({ (s: DiskSpaceSample) -> Bool in s.sampledAt >= cutoff })
+        if samples.count > Self.maxSamplesPerDisk {
+            samples = Array(samples.suffix(Self.maxSamplesPerDisk))
+        }
+        samplesByDisk[sample.diskID] = samples
+    }
+
+    mutating func prune(now: Date = Date()) {
+        let cutoff = now.addingTimeInterval(-Self.maxAge)
+        for (diskID, samples) in samplesByDisk {
+            let retained = samples.filter({ (s: DiskSpaceSample) -> Bool in s.sampledAt >= cutoff })
+            if retained.isEmpty {
+                samplesByDisk.removeValue(forKey: diskID)
+            } else {
+                samplesByDisk[diskID] = retained
+            }
+        }
+    }
+
+    // MARK: Persistence
+
+    static func load(from url: URL) -> DiskSpaceHistoryStore {
+        guard let data = try? Data(contentsOf: url),
+              let store = try? JSONDecoder().decode(DiskSpaceHistoryStore.self, from: data) else {
+            return DiskSpaceHistoryStore()
+        }
+        return store
+    }
+
+    func save(to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(self)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try data.write(to: url, options: .atomic)
+    }
+}

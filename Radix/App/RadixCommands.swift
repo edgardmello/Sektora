@@ -249,6 +249,18 @@ struct RadixCommands: Commands {
             }
             .keyboardShortcut("m", modifiers: [.command, .option])
             .disabled(isWorkspaceWindowFocused != true)
+
+            Button("Why Did My Disk Fill Up?", systemImage: "internaldrive") {
+                appModel.selectTool(appModel.activeTool == .diskDiagnosis ? nil : .diskDiagnosis)
+            }
+            .keyboardShortcut("d", modifiers: [.command, .option])
+            .disabled(isWorkspaceWindowFocused != true)
+
+            Button("Projects", systemImage: "folder.badge.gearshape") {
+                appModel.selectTool(appModel.activeTool == .projects ? nil : .projects)
+            }
+            .keyboardShortcut("p", modifiers: [.command, .option])
+            .disabled(isWorkspaceWindowFocused != true)
         }
 
         CommandMenu("Navigate") {
