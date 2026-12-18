@@ -412,25 +412,11 @@ nonisolated enum CleanScanner {
         var tally: ReclaimTally? = category == .dockerData ? nil : ReclaimTally()
         var total: Int64 = 0
         var newest: Date?
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .contentModificationDateKey]
-        if let enumerator = FileManager.default.enumerator(
-            at: url, includingPropertiesForKeys: Array(keys),
-            options: [], errorHandler: { _, _ in true }
-        ) {
-            while let fileURL = enumerator.nextObject() as? URL {
-                try tick()
-                guard let values = try? fileURL.resourceValues(forKeys: keys) else { continue }
-                if values.isSymbolicLink == true {
-                    // The enumerator never follows links; skipDescendants() here would skip the next directory.
-                    continue
-                }
-                guard values.isRegularFile == true else { continue }
-                let size = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
-                total += size
-                tally?.addFile(at: fileURL, allocatedSize: size)
-                if let date = values.contentModificationDate, date > (newest ?? .distantPast) {
-                    newest = date
-                }
+        try CleanTreeWalker.walk(url, tick: tick) { file in
+            total += file.allocatedSize
+            tally?.addFile(file)
+            if let date = file.modifiedAt, date > (newest ?? .distantPast) {
+                newest = date
             }
         }
         guard total > 0 else { return nil }

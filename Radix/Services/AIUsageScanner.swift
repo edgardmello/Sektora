@@ -335,12 +335,6 @@ nonisolated enum DirectorySizeMeasurer {
 
     /// Also feeds every file to `tally` when it is non-nil.
     nonisolated static func measure(_ url: URL, tally: inout ReclaimTally?) throws -> Measurement {
-        let keys: Set<URLResourceKey> = [
-            .totalFileAllocatedSizeKey,
-            .fileAllocatedSizeKey,
-            .isDirectoryKey,
-            .isSymbolicLinkKey
-        ]
         var rootStatus = stat()
         let hasRootStatus = url.withUnsafeFileSystemRepresentation { path in
             guard let path else { return false }
@@ -348,30 +342,10 @@ nonisolated enum DirectorySizeMeasurer {
         }
         var allocatedSize: Int64 = hasRootStatus ? Int64(rootStatus.st_blocks) * 512 : 0
         var fileCount = 0
-
-        guard let enumerator = FileManager.default.enumerator(
-            at: url,
-            includingPropertiesForKeys: Array(keys),
-            options: [],
-            errorHandler: { _, _ in true }
-        ) else {
-            return Measurement(allocatedSize: allocatedSize, fileCount: fileCount)
-        }
-
-        for case let fileURL as URL in enumerator {
-            try Task.checkCancellation()
-            guard let values = try? fileURL.resourceValues(forKeys: keys) else { continue }
-            if values.isSymbolicLink == true {
-                // The enumerator never follows links; skipDescendants() here would skip the next directory.
-                continue
-            }
-            if values.isDirectory == true {
-                continue
-            }
-            let size = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
-            allocatedSize += size
+        try CleanTreeWalker.walk(url, tick: { try Task.checkCancellation() }) { file in
+            allocatedSize += file.allocatedSize
             fileCount += 1
-            tally?.addFile(at: fileURL, allocatedSize: size)
+            tally?.addFile(file)
         }
         return Measurement(allocatedSize: allocatedSize, fileCount: fileCount)
     }

@@ -54,7 +54,7 @@ nonisolated struct FileStorageAttributes: Equatable, Sendable {
     /// then extended common (CLONEID, EXT_FLAGS, CLONE_REFCNT).
     private static func readSharing(_ path: UnsafePointer<CChar>) -> FileStorageAttributes? {
         getAttributes(
-            path,
+            { getattrlist(path, $0, $1, $2, options) },
             common: attrgroup_t(ATTR_CMN_DEVID | ATTR_CMN_FILEID),
             file: attrgroup_t(ATTR_FILE_LINKCOUNT),
             extended: attrgroup_t(ATTR_CMNEXT_CLONEID | ATTR_CMNEXT_EXT_FLAGS | ATTR_CMNEXT_CLONE_REFCNT)
@@ -84,15 +84,26 @@ nonisolated struct FileStorageAttributes: Equatable, Sendable {
     }
 
     private static func readPrivateSize(_ path: UnsafePointer<CChar>) -> Int64? {
-        getAttributes(path, common: 0, file: 0, extended: attrgroup_t(ATTR_CMNEXT_PRIVATESIZE)) { returned, cursor in
+        readPrivateSize { getattrlist(path, $0, $1, $2, options) }
+    }
+
+    /// `ATTR_CMNEXT_PRIVATESIZE` of the entry `name` in the open directory `directory`.
+    static func readPrivateSize(directory: Int32, name: UnsafePointer<CChar>) -> Int64? {
+        readPrivateSize { getattrlistat(directory, name, $0, $1, $2, UInt(options)) }
+    }
+
+    private static func readPrivateSize(
+        _ call: (UnsafeMutableRawPointer, UnsafeMutableRawPointer, Int) -> Int32
+    ) -> Int64? {
+        getAttributes(call, common: 0, file: 0, extended: attrgroup_t(ATTR_CMNEXT_PRIVATESIZE)) { returned, cursor in
             returned.forkattr & attrgroup_t(ATTR_CMNEXT_PRIVATESIZE) != 0 ? cursor.read() as off_t? : nil
         }
     }
 
-    /// One `getattrlist(2)` call into a stack buffer; `parse` reads the values after the
-    /// returned-attributes set.
+    /// One `getattrlist(2)`-family call into a stack buffer; `parse` reads the values after
+    /// the returned-attributes set.
     private static func getAttributes<T>(
-        _ path: UnsafePointer<CChar>,
+        _ call: (_ list: UnsafeMutableRawPointer, _ buffer: UnsafeMutableRawPointer, _ size: Int) -> Int32,
         common: attrgroup_t,
         file: attrgroup_t,
         extended: attrgroup_t,
@@ -104,7 +115,8 @@ nonisolated struct FileStorageAttributes: Equatable, Sendable {
         attributes.fileattr = file
         attributes.forkattr = extended
         return withUnsafeTemporaryAllocation(byteCount: 128, alignment: 8) { buffer in
-            guard getattrlist(path, &attributes, buffer.baseAddress, buffer.count, options) == 0,
+            guard let address = buffer.baseAddress,
+                  call(&attributes, address, buffer.count) == 0,
                   let base = UnsafeRawPointer(buffer.baseAddress) else { return nil }
             let length = Int(base.loadUnaligned(as: UInt32.self))
             guard length >= MemoryLayout<UInt32>.size, length <= buffer.count else { return nil }
@@ -147,6 +159,11 @@ nonisolated struct ReclaimTally {
     /// Adds a regular file (never a symlink or directory) with its allocated size.
     mutating func addFile(at url: URL, allocatedSize: Int64) {
         addFile(allocatedSize: allocatedSize, attributes: probe(url))
+    }
+
+    /// Adds a regular file the walker reached, from the attributes it already read.
+    mutating func addFile(_ file: CleanTreeWalker.File) {
+        addFile(allocatedSize: file.allocatedSize, attributes: file.storageAttributes(probe: probe))
     }
 
     /// Adds a regular file whose attributes the walker already read, for example from
