@@ -151,6 +151,7 @@ nonisolated enum AIUsageScanner {
 
     /// Measures AI tool storage and matches running processes. Safe to call
     /// from a detached task; checks cancellation between directories.
+    @concurrent
     nonisolated static func scan(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         processes: [SystemProcessInfo]? = nil,
