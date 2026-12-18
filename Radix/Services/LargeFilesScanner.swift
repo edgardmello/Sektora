@@ -51,7 +51,11 @@ nonisolated enum LargeFilesScanner {
                     progress?(examined)
                 }
                 guard let values = try? fileURL.resourceValues(forKeys: keys) else { continue }
-                if values.isSymbolicLink == true || (values.isDirectory == true && exclusions.contains(fileURL)) {
+                if values.isSymbolicLink == true {
+                    // The enumerator never follows links; skipDescendants() here would skip the next directory.
+                    continue
+                }
+                if values.isDirectory == true && exclusions.contains(fileURL) {
                     enumerator.skipDescendants()
                     continue
                 }

@@ -355,7 +355,7 @@ nonisolated enum DirectorySizeMeasurer {
             try Task.checkCancellation()
             guard let values = try? fileURL.resourceValues(forKeys: keys) else { continue }
             if values.isSymbolicLink == true {
-                enumerator.skipDescendants()
+                // The enumerator never follows links; skipDescendants() here would skip the next directory.
                 continue
             }
             if values.isDirectory == true {
