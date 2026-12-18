@@ -232,7 +232,7 @@ struct CleanReclaimEstimateTests {
         expectClose(item.allocatedSize, 2 * (try allocatedSize(file)))
         let model = CleanModel(codeSignCloneRoot: nil)
         model.apply(scan)
-        expectClose(model.estimatedSize(for: .userCaches), try allocatedSize(file))
+        expectClose(try #require(model.estimatedSize(for: .userCaches)), try allocatedSize(file))
         expectClose(model.estimatedCleanableSize, try allocatedSize(file))
     }
 
@@ -296,7 +296,10 @@ struct CleanReclaimEstimateTests {
         #expect(model.selectedFreedSize == 1_200)
         #expect(model.removableClonesFreedSize == 100)
         #expect(model.estimatedSize(for: .browserCodeSignClones) == 1_200)
-        #expect(model.estimatedSize(for: .dockerData) == 0)
+        #expect(model.estimatedSize(for: .dockerData) == nil)
+        let items = model.categories.flatMap(\.items)
+        #expect(model.estimatedSize(for: try #require(items.first { $0.category == .dockerData })) == nil)
+        #expect(model.estimatedSize(for: try #require(items.first { $0.url == url("free") })) == 100)
         #expect(model.freedSize(for: model.categories.flatMap(\.items)) == 1_400)
         // Docker data is excluded; the busy clone is not cleanable.
         #expect(model.estimatedCleanableSize == 1_300)

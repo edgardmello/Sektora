@@ -54,10 +54,12 @@ struct CleanPagingTests {
         model.expandedCategory = .oldDownloads
 
         model.showMoreRows()
+        #expect(model.visibleRowLimit == 2 * CleanModel.rowPageSize)
         model.expandedCategory = .duplicateDownloads
         #expect(model.visibleRowLimit == CleanModel.rowPageSize)
 
         model.showMoreRows()
+        #expect(model.visibleRowLimit == 2 * CleanModel.rowPageSize)
         model.apply(CleanScanResult(categories: [downloads], runningBuildTools: []))
         #expect(model.visibleRowLimit == CleanModel.rowPageSize)
     }

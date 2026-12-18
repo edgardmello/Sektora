@@ -79,14 +79,25 @@ final class CleanModel: ObservableObject {
         return item.canTrash || removableClone || (item.category != .dockerData && available)
     }
 
-    /// Estimated space deleting `items` frees, counting storage they share with
-    /// anything else as kept. Docker data has no estimate and counts as 0.
-    func freedSize(for items: some Sequence<CleanItem>) -> Int64 {
-        reclaim.reclaimableBytes(for: items.lazy.filter { $0.category != .dockerData }.map(\.url))
+    /// The one rule for which items get a freed-space estimate: Docker data has none.
+    private static func hasEstimate(_ category: CleanCategoryID) -> Bool {
+        category != .dockerData
     }
 
-    func estimatedSize(for category: CleanCategoryID) -> Int64 {
-        categoryEstimates[category] ?? 0
+    /// Estimated space deleting `items` frees, counting storage they share with
+    /// anything else as kept. Items without an estimate count as 0.
+    func freedSize(for items: some Sequence<CleanItem>) -> Int64 {
+        reclaim.reclaimableBytes(for: items.lazy.filter { Self.hasEstimate($0.category) }.map(\.url))
+    }
+
+    /// Estimated space freed by the whole category, or nil when it has no estimate.
+    func estimatedSize(for category: CleanCategoryID) -> Int64? {
+        Self.hasEstimate(category) ? categoryEstimates[category] ?? 0 : nil
+    }
+
+    /// Estimated space freed by `item` alone, or nil when it has no estimate.
+    func estimatedSize(for item: CleanItem) -> Int64? {
+        Self.hasEstimate(item.category) ? freedSize(for: [item]) : nil
     }
 
     private func updateEstimates() {

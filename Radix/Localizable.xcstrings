@@ -29215,7 +29215,7 @@
       }
     },
     "Show %lld More": {
-      "comment": "Action that expands the Inspector selected-items list.",
+      "comment": "Action that reveals more items of a long list.",
       "localizations": {
         "de": {
           "variations": {
@@ -37441,7 +37441,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "~%1$@ frei von %2$@ gelistet · gescannt %3$@"
+            "value": "%2$@ aufgelistet · gibt ~%1$@ frei · gescannt %3$@"
           }
         },
         "en": {
@@ -37494,7 +37494,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "~%1$@ frei von %2$@ gelistet"
+            "value": "%2$@ aufgelistet · gibt ~%1$@ frei"
           }
         },
         "en": {
@@ -51667,71 +51667,6 @@
         }
       }
     },
-    "Show %lld more": {
-      "comment": "Button that reveals the next page of items in a long clean category.",
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld weitere anzeigen"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show %lld more"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mostrar %lld más"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Afficher %lld de plus"
-          }
-        },
-        "it": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Mostra %lld altro"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Mostra altri %lld"
-                }
-              }
-            }
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "さらに%lld件を表示"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Показать ещё %lld"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "再显示 %lld 项"
-          }
-        }
-      }
-    },
     "%lld more not shown": {
       "comment": "Caption with the number of clean category items not yet listed.",
       "localizations": {
@@ -51760,9 +51695,21 @@
           }
         },
         "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld más sin mostrar"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld más sin mostrar"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld más sin mostrar"
+                }
+              }
+            }
           }
         },
         "fr": {

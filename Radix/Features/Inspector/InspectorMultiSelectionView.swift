@@ -264,7 +264,7 @@ private struct InspectorSelectedItemsSection: View {
         }
         return String(
             localized: "Show \(summary.selectedCount - defaultVisibleCount) More",
-            comment: "Action that expands the Inspector selected-items list."
+            comment: "Action that reveals more items of a long list."
         )
     }
 

@@ -272,9 +272,8 @@ struct CleanView: View {
                     Text(
                         String(
                             format: String(localized: "%lld items · %@", comment: "Clean category summary: item count and total size."),
-                            category.items.count, category.id == .dockerData
-                                ? RadixFormatters.size(category.totalSize)
-                                : sizeLabel(listed: category.totalSize, freed: model.estimatedSize(for: category.id))
+                            category.items.count,
+                            sizeLabel(listed: category.totalSize, freed: model.estimatedSize(for: category.id))
                         )
                     )
                     .font(.callout.monospacedDigit())
@@ -344,8 +343,8 @@ struct CleanView: View {
                 HStack(spacing: 10) {
                     Button(
                         String(
-                            format: String(localized: "Show %lld more", comment: "Button that reveals the next page of items in a long clean category."),
-                            min(CleanModel.rowPageSize, hidden)
+                            localized: "Show \(min(CleanModel.rowPageSize, hidden)) More",
+                            comment: "Action that reveals more items of a long list."
                         )
                     ) {
                         model.showMoreRows()
@@ -353,8 +352,8 @@ struct CleanView: View {
                     .font(.caption)
                     Text(
                         String(
-                            format: String(localized: "%lld more not shown", comment: "Caption with the number of clean category items not yet listed."),
-                            hidden
+                            localized: "\(hidden) more not shown",
+                            comment: "Caption with the number of clean category items not yet listed."
                         )
                     )
                     .font(.caption)
@@ -501,13 +500,12 @@ struct CleanView: View {
     }
 
     private func itemSize(_ item: CleanItem) -> some View {
-        let freed = model.freedSize(for: [item])
+        let freed = model.estimatedSize(for: item)
         return VStack(alignment: .trailing, spacing: 0) {
             Text(RadixFormatters.size(item.allocatedSize))
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
-            if item.category != .dockerData,
-               CleanReclaimIndex.isMeaningfullyLower(freed: freed, listed: item.allocatedSize) {
+            if let freed, CleanReclaimIndex.isMeaningfullyLower(freed: freed, listed: item.allocatedSize) {
                 Text(
                     String(
                         format: String(localized: "frees ~%@", comment: "Clean item caption: estimated space freed by removing the item."),
@@ -520,9 +518,10 @@ struct CleanView: View {
         }
     }
 
-    /// The listed size, followed by the estimated space freed when that is meaningfully lower.
-    private func sizeLabel(listed: Int64, freed: Int64) -> String {
-        guard CleanReclaimIndex.isMeaningfullyLower(freed: freed, listed: listed) else {
+    /// The listed size, followed by the estimated space freed when there is one
+    /// and it is meaningfully lower.
+    private func sizeLabel(listed: Int64, freed: Int64?) -> String {
+        guard let freed, CleanReclaimIndex.isMeaningfullyLower(freed: freed, listed: listed) else {
             return RadixFormatters.size(listed)
         }
         return String(

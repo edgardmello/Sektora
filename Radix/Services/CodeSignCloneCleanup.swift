@@ -93,7 +93,8 @@ nonisolated enum CodeSignCloneScanner {
     /// Re-reads a clone from disk, or nil unless `url` is exactly
     /// `<root>/<owner>.code_sign_clone/code_sign_clone.XXXXXX`, is a real
     /// directory (not a symlink) and its parent resolves inside `root`.
-    /// Without `measuringSize`, `allocatedSize` is 0 and `reclaim` is nil.
+    /// Without `measuringSize`, `allocatedSize` is 0. `reclaim` is set only when
+    /// both `measuringSize` and `estimatingReclaim` are true.
     nonisolated static func validatedClone(
         at candidate: URL, root: URL, measuringSize: Bool = true, estimatingReclaim: Bool = false
     ) -> CodeSignClone? {
