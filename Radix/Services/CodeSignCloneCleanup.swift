@@ -75,17 +75,19 @@ nonisolated enum CodeSignCloneScanner {
     }
 
     /// Every clone under `root`, newest first. Never follows symlinks.
-    nonisolated static func clones(in root: URL) -> [CodeSignClone] {
+    /// Without `measuringSize`, `allocatedSize` is 0.
+    nonisolated static func clones(in root: URL, measuringSize: Bool = true) -> [CodeSignClone] {
         directories(in: root, matching: isOwnerName)
             .flatMap { owner in directories(in: owner, matching: isCloneName) }
-            .compactMap { validatedClone(at: $0, root: root) }
+            .compactMap { validatedClone(at: $0, root: root, measuringSize: measuringSize) }
             .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
     }
 
     /// Re-reads a clone from disk, or nil unless `url` is exactly
     /// `<root>/<owner>.code_sign_clone/code_sign_clone.XXXXXX`, is a real
     /// directory (not a symlink) and its parent resolves inside `root`.
-    nonisolated static func validatedClone(at candidate: URL, root: URL) -> CodeSignClone? {
+    /// Without `measuringSize`, `allocatedSize` is 0.
+    nonisolated static func validatedClone(at candidate: URL, root: URL, measuringSize: Bool = true) -> CodeSignClone? {
         // One spelling per clone: no trailing slash from directory enumeration.
         let path = candidate.path
         let url = URL(fileURLWithPath: path, isDirectory: false)
@@ -99,7 +101,10 @@ nonisolated enum CodeSignCloneScanner {
               isRealDirectory(owner), isRealDirectory(url)
         else { return nil }
         let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate
-        return CodeSignClone(url: url, ownerFolder: owner, createdAt: created, allocatedSize: allocatedSize(of: url))
+        return CodeSignClone(
+            url: url, ownerFolder: owner, createdAt: created,
+            allocatedSize: measuringSize ? allocatedSize(of: url) : 0
+        )
     }
 
     /// Whether the clone may be removed. `processes` must be a fresh list.
@@ -228,10 +233,11 @@ nonisolated struct CodeSignCloneRemover: Sendable {
         return report
     }
 
-    /// Every clone under `root` that is currently removable.
+    /// Every clone under `root` that is currently removable. Sizes are
+    /// measured once, by `prune`.
     func pruneEligible(root: URL, requireMinimumAge: Bool) -> CodeSignClonePruneReport {
         let live = processes()
-        let eligible = CodeSignCloneScanner.clones(in: root).filter {
+        let eligible = CodeSignCloneScanner.clones(in: root, measuringSize: false).filter {
             CodeSignCloneScanner.blockReason(for: $0, processes: live, now: now(), requireMinimumAge: requireMinimumAge) == nil
         }
         return prune(eligible.map(\.url), root: root, requireMinimumAge: requireMinimumAge)

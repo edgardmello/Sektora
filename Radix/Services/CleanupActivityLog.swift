@@ -36,4 +36,25 @@ nonisolated struct CleanupActivityLog: Sendable {
         lines += report.failed.map { "  failed \($0.path)" }
         return lines
     }
+
+    /// Log line for one confirmed cache cleanup command.
+    nonisolated static func line(
+        for command: CacheCleanup, at url: URL, result: CacheCleanupExecutor.Result
+    ) -> String {
+        let outcome = switch result {
+        case .completed(let gain?): "completed, gained \(gain) B"
+        case .completed(nil): "completed, gain unknown"
+        case .unavailable: "unavailable"
+        case .failed: "failed"
+        case .cancelled: "cancelled"
+        case .timedOut: "timed out"
+        }
+        return "[manual] \(command.display) at \(url.path): \(outcome)"
+    }
+
+    /// Log lines for items the Clean tool moved to the Trash.
+    nonisolated static func lines(forTrashed urls: [URL], bytes: Int64) -> [String] {
+        ["[manual] moved to Trash: \(urls.count) items, \(bytes) B"] + urls.map { "  trashed \($0.path)" }
+    }
 }
+

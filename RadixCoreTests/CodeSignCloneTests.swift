@@ -256,4 +256,46 @@ struct CodeSignCloneTests {
         #expect(text.contains("[scheduled] code_sign_clone: removed 1"))
         #expect(text.contains("removed \(manual.path)"))
     }
+
+    @Test
+    func pruneEligibleListsWithoutMeasuringButReportsRemovedBytes() throws {
+        let root = try makeRoot()
+        let clone = try makeClone("code_sign_clone.Old000", in: root, ageHours: 48)
+        #expect(CodeSignCloneScanner.clones(in: root, measuringSize: false).map(\.allocatedSize) == [0])
+        let fixedNow = now
+        let unrelated = unrelated
+        let remover = CodeSignCloneRemover(processes: { unrelated }, freeBytes: { _ in nil }, now: { fixedNow })
+        let report = remover.pruneEligible(root: root, requireMinimumAge: true)
+        #expect(report.removed == [clone])
+        #expect(report.removedBytes > 0)
+    }
+
+    @MainActor
+    @Test
+    func modelLogsAndDropsItemsMovedToTrash() throws {
+        let base = try makeRoot().deletingLastPathComponent()
+        let log = CleanupActivityLog(fileURL: base.appendingPathComponent("cleanup.log"))
+        let model = CleanModel(
+            codeSignCloneRoot: nil, activityLog: log,
+            defaults: try #require(UserDefaults(suiteName: "radix-clean-\(UUID().uuidString)"))
+        )
+        let url = base.appendingPathComponent("Downloads/old.dmg")
+        let item = { (category: CleanCategoryID) in
+            CleanItem(url: url, name: "old.dmg", allocatedSize: 4096, modifiedAt: nil, category: category)
+        }
+        model.apply(CleanScanResult(categories: [
+            CleanCategoryResult(id: .oldDownloads, items: [item(.oldDownloads)]),
+            CleanCategoryResult(id: .duplicateDownloads, items: [item(.duplicateDownloads)]),
+        ], runningBuildTools: []))
+
+        model.recordMovedToTrash([])
+        #expect(!FileManager.default.fileExists(atPath: log.fileURL.path))
+
+        model.recordMovedToTrash([url])
+        #expect(model.categories.allSatisfy { $0.items.isEmpty })
+        let text = try String(contentsOf: log.fileURL, encoding: .utf8)
+        #expect(text.contains("[manual] moved to Trash: 1 items, 4096 B\n"))
+        #expect(text.contains("  trashed \(url.path)\n"))
+    }
 }
+

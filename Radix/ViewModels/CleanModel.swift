@@ -118,7 +118,7 @@ final class CleanModel: ObservableObject {
 
     func runScheduledCloneRemovalIfDue(readOnly: Bool, now: Date = Date()) async {
         let lastRun = defaults.object(forKey: Self.lastAutoDeleteKey) as? Date
-        guard autoDeletesClones, !readOnly, !isDeletingClones, runningCommand == nil,
+        guard autoDeletesClones, !readOnly, !isScanning, !isDeletingClones, runningCommand == nil,
               let root = codeSignCloneRoot, CodeSignCloneSchedule.isDue(lastRun: lastRun, now: now)
         else { return }
         defaults.set(now, forKey: Self.lastAutoDeleteKey)
@@ -151,7 +151,7 @@ final class CleanModel: ObservableObject {
         cleanupTask = task
         let result = await task.value
         cleanupResult = result
-        activityLog.append(["[manual] \(command.display) at \(item.url.path): \(result)"])
+        activityLog.append([CleanupActivityLog.line(for: command, at: item.url, result: result)])
         cleanupTask = nil
         runningCommand = nil
         refresh()
@@ -223,6 +223,19 @@ final class CleanModel: ObservableObject {
 
     func clearSelection() {
         selectedIDs = []
+    }
+
+    /// Logs items the user moved to the Trash, then drops them from the results.
+    func recordMovedToTrash(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let moved = Set(urls)
+        var sizes: [URL: Int64] = [:]
+        for item in categories.lazy.flatMap(\.items) where moved.contains(item.url) {
+            sizes[item.url] = item.allocatedSize
+        }
+        let bytes = sizes.values.reduce(0, +)
+        activityLog.append(CleanupActivityLog.lines(forTrashed: urls, bytes: bytes))
+        removeItems(urls)
     }
 
     /// Drops items that were successfully moved to the Trash, across every

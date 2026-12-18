@@ -353,4 +353,18 @@ struct CleanScannerTests {
         #expect(result(results, .dockerData).items.map(\.name) == ["0"])
         #expect(result(results, .iosBackups).risk == .care)
     }
+
+    @Test
+    func commandCleanupLogLineDescribesEveryOutcome() {
+        let url = URL(fileURLWithPath: "/tmp/radix-cache")
+        func line(_ result: CacheCleanupExecutor.Result) -> String {
+            CleanupActivityLog.line(for: .uv, at: url, result: result)
+        }
+        #expect(line(.completed(gain: 123)) == "[manual] uv cache clean at /tmp/radix-cache: completed, gained 123 B")
+        #expect(line(.completed(gain: nil)) == "[manual] uv cache clean at /tmp/radix-cache: completed, gain unknown")
+        #expect(line(.unavailable) == "[manual] uv cache clean at /tmp/radix-cache: unavailable")
+        #expect(line(.failed) == "[manual] uv cache clean at /tmp/radix-cache: failed")
+        #expect(line(.cancelled) == "[manual] uv cache clean at /tmp/radix-cache: cancelled")
+        #expect(line(.timedOut) == "[manual] uv cache clean at /tmp/radix-cache: timed out")
+    }
 }

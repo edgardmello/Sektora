@@ -112,7 +112,7 @@ struct CleanView: View {
             } label: {
                 Label(String(localized: "Scan again", comment: "Button to rescan for large files."), systemImage: "arrow.clockwise")
             }
-            .disabled(model.isScanning || model.runningCommand != nil)
+            .disabled(model.isScanning || model.runningCommand != nil || model.isDeletingClones)
 
             Button(action: close) {
                 Image(systemName: "xmark")
@@ -435,7 +435,8 @@ struct CleanView: View {
                 }
                 Button(String(localized: "Clean cache")) { pendingCleanup = item }
                     .disabled(!model.availableCommands.contains(command) || isReadOnly() ||
-                              model.runningCommand != nil || model.isScanning || isMovingToTrash)
+                              model.runningCommand != nil || model.isScanning || isMovingToTrash ||
+                              model.isDeletingClones)
             } else if item.deletesPermanently {
                 if let block = item.codeSignBlock {
                     Text(block.message).font(.caption).foregroundStyle(.orange)
@@ -511,7 +512,8 @@ struct CleanView: View {
                     Label(String(localized: "Move to Trash", comment: "Confirm button for trashing selected large files."), systemImage: "trash")
                 }
             }
-            .disabled(model.selectedItems.isEmpty || isMovingToTrash || model.runningCommand != nil || isReadOnly())
+            .disabled(model.selectedItems.isEmpty || isMovingToTrash || model.runningCommand != nil ||
+                      model.isDeletingClones || isReadOnly())
             .keyboardShortcut(.delete, modifiers: [])
         }
         .padding(.horizontal, 16)
@@ -524,7 +526,7 @@ struct CleanView: View {
         isMovingToTrash = true
         Task {
             let moved = await trash(urls)
-            model.removeItems(moved)
+            model.recordMovedToTrash(moved)
             isMovingToTrash = false
         }
     }
