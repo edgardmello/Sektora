@@ -215,4 +215,93 @@ struct CleanReclaimEstimateTests {
         #expect(index.reclaimableBytes(for: [a, a]) == (try allocatedSize(unique)))
         #expect(CleanReclaimIndex.empty.reclaimableBytes(for: [a]) == 0)
     }
+
+    // MARK: Clean scan and model
+
+    @Test @MainActor func scanEstimatesOneCopyForACacheHoldingAFileAndItsClone() async throws {
+        try #require(try TestFileSystem.supportsCloning())
+        let home = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let cache = home.appendingPathComponent("Library/Caches/com.example.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let file = try writeFile(cache.appendingPathComponent("data"), bytes: 512 * 1024)
+        try clone(file, to: cache.appendingPathComponent("copy"))
+
+        let scan = try await CleanScanner.scan(home: home)
+        let item = try #require(scan.categories.first { $0.id == .userCaches }?.items.first)
+        expectClose(item.allocatedSize, 2 * (try allocatedSize(file)))
+        let model = CleanModel(codeSignCloneRoot: nil)
+        model.apply(scan)
+        expectClose(model.estimatedSize(for: .userCaches), try allocatedSize(file))
+        expectClose(model.estimatedCleanableSize, try allocatedSize(file))
+    }
+
+    @Test func clonesOfAnInstalledBrowserFreeNothingUntilItIsGone() throws {
+        try #require(try TestFileSystem.supportsCloning())
+        let base = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let root = try makeItem("X", in: base)
+        let installed = try writeFile(base.appendingPathComponent("Google Chrome"))
+        var clones: [URL] = []
+        for name in ["code_sign_clone.Aaaaaa", "code_sign_clone.Bbbbbb"] {
+            let clone = root.appendingPathComponent("com.google.Chrome.code_sign_clone/\(name)")
+            let binary = clone.appendingPathComponent("Google Chrome.app/Contents/MacOS/Google Chrome")
+            try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try self.clone(installed, to: binary)
+            clones.append(clone)
+        }
+        let processes = [SystemProcessInfo(pid: 9, name: "launchd", executablePath: "/sbin/launchd")]
+        func estimate() -> Int64 {
+            var reclaims: [URL: ItemReclaim] = [:]
+            let category = CleanScanner.codeSignCloneCategory(root: root, processes: processes, now: Date()) {
+                reclaims[$0] = $1
+            }
+            #expect(Set(category.items.map(\.url)) == Set(reclaims.keys))
+            return CleanReclaimIndex(reclaims).reclaimableBytes(for: category.items.map(\.url))
+        }
+        let copy = try allocatedSize(installed)
+
+        expectClose(estimate(), 0)
+        try FileManager.default.removeItem(at: installed)
+        expectClose(estimate(), copy)
+    }
+
+    @Test @MainActor func modelFreedSizesUseTheIndex() throws {
+        let family = ItemReclaim.Family(bytes: 1_000, membersInside: 1, totalMembers: 2)
+        let key = SharedStorageKey.clone(device: 1, cloneID: 7)
+        let base = URL(fileURLWithPath: "/tmp/radix-model", isDirectory: true)
+        func url(_ name: String) -> URL { base.appendingPathComponent(name) }
+        func item(_ name: String, _ category: CleanCategoryID, block: CodeSignCloneBlock? = nil) -> CleanItem {
+            CleanItem(url: url(name), name: name, allocatedSize: 1_100, modifiedAt: nil, category: category, codeSignBlock: block)
+        }
+        let shared = ItemReclaim(exclusiveBytes: 100, families: [key: family])
+        let index = CleanReclaimIndex([
+            url("a"): shared, url("b"): shared,
+            url("free"): shared, url("busy"): shared,
+            url("vm"): ItemReclaim(exclusiveBytes: 5_000),
+        ])
+        let model = CleanModel(codeSignCloneRoot: nil)
+        model.apply(CleanScanResult(categories: [
+            CleanCategoryResult(id: .oldDownloads, items: [item("a", .oldDownloads), item("b", .oldDownloads)]),
+            CleanCategoryResult(id: .browserCodeSignClones, items: [
+                item("free", .browserCodeSignClones), item("busy", .browserCodeSignClones, block: .inUse),
+            ]),
+            CleanCategoryResult(id: .dockerData, items: [item("vm", .dockerData)]),
+        ], runningBuildTools: [], reclaim: index))
+
+        #expect(model.selectedFreedSize == 0)
+        model.selectedIDs = [url("a")]
+        #expect(model.selectedFreedSize == 100)
+        model.selectedIDs = [url("a"), url("b")]
+        #expect(model.selectedFreedSize == 1_200)
+        #expect(model.removableClonesFreedSize == 100)
+        #expect(model.estimatedSize(for: .browserCodeSignClones) == 1_200)
+        #expect(model.estimatedSize(for: .dockerData) == 0)
+        #expect(model.freedSize(for: model.categories.flatMap(\.items)) == 1_400)
+        // Docker data is excluded; the busy clone is not cleanable.
+        #expect(model.estimatedCleanableSize == 1_300)
+
+        model.removeItems([url("b")])
+        #expect(model.estimatedSize(for: .oldDownloads) == 100)
+    }
 }

@@ -13,6 +13,8 @@ nonisolated struct CodeSignClone: Equatable, Sendable {
     let ownerFolder: URL
     let createdAt: Date?
     let allocatedSize: Int64
+    /// Space removing the clone frees; nil unless requested when scanning.
+    let reclaim: ItemReclaim?
 
     /// Bundle identifier of the browser that created the clone.
     var browserBundleID: String {
@@ -75,19 +77,26 @@ nonisolated enum CodeSignCloneScanner {
     }
 
     /// Every clone under `root`, newest first. Never follows symlinks.
-    /// Without `measuringSize`, `allocatedSize` is 0.
-    nonisolated static func clones(in root: URL, measuringSize: Bool = true) -> [CodeSignClone] {
+    /// Without `measuringSize`, `allocatedSize` is 0; `estimatingReclaim` also
+    /// probes each file's shared storage.
+    nonisolated static func clones(
+        in root: URL, measuringSize: Bool = true, estimatingReclaim: Bool = false
+    ) -> [CodeSignClone] {
         directories(in: root, matching: isOwnerName)
             .flatMap { owner in directories(in: owner, matching: isCloneName) }
-            .compactMap { validatedClone(at: $0, root: root, measuringSize: measuringSize) }
+            .compactMap {
+                validatedClone(at: $0, root: root, measuringSize: measuringSize, estimatingReclaim: estimatingReclaim)
+            }
             .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
     }
 
     /// Re-reads a clone from disk, or nil unless `url` is exactly
     /// `<root>/<owner>.code_sign_clone/code_sign_clone.XXXXXX`, is a real
     /// directory (not a symlink) and its parent resolves inside `root`.
-    /// Without `measuringSize`, `allocatedSize` is 0.
-    nonisolated static func validatedClone(at candidate: URL, root: URL, measuringSize: Bool = true) -> CodeSignClone? {
+    /// Without `measuringSize`, `allocatedSize` is 0 and `reclaim` is nil.
+    nonisolated static func validatedClone(
+        at candidate: URL, root: URL, measuringSize: Bool = true, estimatingReclaim: Bool = false
+    ) -> CodeSignClone? {
         // One spelling per clone: no trailing slash from directory enumeration.
         let path = candidate.path
         let url = URL(fileURLWithPath: path, isDirectory: false)
@@ -101,9 +110,10 @@ nonisolated enum CodeSignCloneScanner {
               isRealDirectory(owner), isRealDirectory(url)
         else { return nil }
         let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate
+        var tally: ReclaimTally? = measuringSize && estimatingReclaim ? ReclaimTally() : nil
+        let size = measuringSize ? allocatedSize(of: url, tally: &tally) : 0
         return CodeSignClone(
-            url: url, ownerFolder: owner, createdAt: created,
-            allocatedSize: measuringSize ? allocatedSize(of: url) : 0
+            url: url, ownerFolder: owner, createdAt: created, allocatedSize: size, reclaim: tally?.finish()
         )
     }
 
@@ -137,7 +147,7 @@ nonisolated enum CodeSignCloneScanner {
         return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
     }
 
-    private nonisolated static func allocatedSize(of url: URL) -> Int64 {
+    private nonisolated static func allocatedSize(of url: URL, tally: inout ReclaimTally?) -> Int64 {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
         guard let enumerator = FileManager.default.enumerator(
             at: url, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in true }
@@ -149,7 +159,9 @@ nonisolated enum CodeSignCloneScanner {
             // would skip the rest of the enclosing directory (framework bundles
             // are full of links) and undercount the clone by ~99%.
             guard values.isSymbolicLink != true, values.isRegularFile == true else { continue }
-            total += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+            let size = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+            total += size
+            tally?.addFile(at: file, allocatedSize: size)
         }
         return total
     }

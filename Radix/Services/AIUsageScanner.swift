@@ -329,6 +329,12 @@ nonisolated enum DirectorySizeMeasurer {
     }
 
     nonisolated static func measure(_ url: URL) throws -> Measurement {
+        var tally: ReclaimTally?
+        return try measure(url, tally: &tally)
+    }
+
+    /// Also feeds every file to `tally` when it is non-nil.
+    nonisolated static func measure(_ url: URL, tally: inout ReclaimTally?) throws -> Measurement {
         let keys: Set<URLResourceKey> = [
             .totalFileAllocatedSizeKey,
             .fileAllocatedSizeKey,
@@ -362,9 +368,10 @@ nonisolated enum DirectorySizeMeasurer {
             if values.isDirectory == true {
                 continue
             }
-            let size = values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0
-            allocatedSize += Int64(size)
+            let size = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+            allocatedSize += size
             fileCount += 1
+            tally?.addFile(at: fileURL, allocatedSize: size)
         }
         return Measurement(allocatedSize: allocatedSize, fileCount: fileCount)
     }

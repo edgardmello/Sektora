@@ -109,6 +109,8 @@ nonisolated struct CleanCategoryResult: Sendable {
 nonisolated struct CleanScanResult: Sendable {
     let categories: [CleanCategoryResult]
     let runningBuildTools: [String]
+    /// Space each item frees, measured during the scan. Docker data has no estimate.
+    var reclaim: CleanReclaimIndex = .empty
 }
 
 /// Scans well-known regenerable and personal data locations and groups them
@@ -171,6 +173,9 @@ nonisolated enum CleanScanner {
             }
         }
 
+        var reclaims: [URL: ItemReclaim] = [:]
+        let record: (URL, ItemReclaim) -> Void = { reclaims[$0] = $1 }
+
         let caches = home.appendingPathComponent("Library/Caches")
         var results: [CleanCategoryResult] = []
 
@@ -184,14 +189,14 @@ nonisolated enum CleanScanner {
                 return FileManager.default.fileExists(atPath: caches.appendingPathComponent(prefix).path)
             }
             if reserved { continue }
-            if let item = try makeItem(child, category: .userCaches, tick: tick) {
+            if let item = try makeItem(child, category: .userCaches, tick: tick, record: record) {
                 userCacheItems.append(item)
             }
         }
         results.append(CleanCategoryResult(id: .userCaches, items: sorted(userCacheItems)))
 
         if let codeSignCloneRoot {
-            results.append(codeSignCloneCategory(root: codeSignCloneRoot, processes: processes, now: now))
+            results.append(codeSignCloneCategory(root: codeSignCloneRoot, processes: processes, now: now, record: record))
         }
 
         var xdgItems: [CleanItem] = []
@@ -206,7 +211,7 @@ nonisolated enum CleanScanner {
                   let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
                   values.isSymbolicLink == false, values.isDirectory == true
             else { continue }
-            if let item = try makeItem(child, category: .xdgCaches, tick: tick) {
+            if let item = try makeItem(child, category: .xdgCaches, tick: tick, record: record) {
                 xdgItems.append(item)
             }
         }
@@ -216,14 +221,14 @@ nonisolated enum CleanScanner {
         var browserItems: [CleanItem] = []
         for prefix in reservedCachePrefixes.prefix(6) {
             let root = caches.appendingPathComponent(prefix)
-            if let item = try makeItem(root, category: .browserCaches, tick: tick) {
+            if let item = try makeItem(root, category: .browserCaches, tick: tick, record: record) {
                 browserItems.append(item)
             }
         }
         results.append(CleanCategoryResult(id: .browserCaches, items: sorted(browserItems)))
 
-        results.append(try directoryCategory(.systemLogs, roots: [home.appendingPathComponent("Library/Logs")], tick: tick))
-        results.append(try directoryCategory(.xcodeDerivedData, roots: [home.appendingPathComponent("Library/Developer/Xcode/DerivedData")], tick: tick))
+        results.append(try directoryCategory(.systemLogs, roots: [home.appendingPathComponent("Library/Logs")], tick: tick, record: record))
+        results.append(try directoryCategory(.xcodeDerivedData, roots: [home.appendingPathComponent("Library/Developer/Xcode/DerivedData")], tick: tick, record: record))
 
         // Package manager caches: each root is a single regenerable item.
         var packageItems: [CleanItem] = []
@@ -237,7 +242,7 @@ nonisolated enum CleanScanner {
             default: nil
             }
             let root = home.appendingPathComponent(path)
-            if let item = try makeItem(root, category: .packageCaches, command: command, tick: tick) {
+            if let item = try makeItem(root, category: .packageCaches, command: command, tick: tick, record: record) {
                 packageItems.append(item)
             }
         }
@@ -248,24 +253,24 @@ nonisolated enum CleanScanner {
         let cutoff = now.addingTimeInterval(-oldDownloadAge)
         let oldItems = downloadFiles
             .filter { ($0.modifiedAt ?? now) < cutoff }
-            .map { CleanItem(url: $0.url, name: $0.url.lastPathComponent, allocatedSize: $0.size, modifiedAt: $0.modifiedAt, category: .oldDownloads) }
+            .map { fileItem($0, category: .oldDownloads, record: record) }
         results.append(CleanCategoryResult(id: .oldDownloads, items: sorted(oldItems)))
-        let duplicateDownloadItems = try duplicateItems(in: downloadFiles, category: .duplicateDownloads, tick: tick)
+        let duplicateDownloadItems = try duplicateItems(in: downloadFiles, category: .duplicateDownloads, tick: tick, record: record)
         results.append(CleanCategoryResult(id: .duplicateDownloads, items: duplicateDownloadItems))
 
-        results.append(try directoryCategory(.iosBackups, roots: [home.appendingPathComponent("Library/Application Support/MobileSync/Backup")], tick: tick))
+        results.append(try directoryCategory(.iosBackups, roots: [home.appendingPathComponent("Library/Application Support/MobileSync/Backup")], tick: tick, record: record))
 
         // Xcode nests archives in date folders; list the archives themselves.
         var archiveItems: [CleanItem] = []
         let archivesRoot = home.appendingPathComponent("Library/Developer/Xcode/Archives")
         for child in immediateChildren(of: archivesRoot) {
             if child.pathExtension == "xcarchive" {
-                if let item = try makeItem(child, category: .xcodeArchives, tick: tick) {
+                if let item = try makeItem(child, category: .xcodeArchives, tick: tick, record: record) {
                     archiveItems.append(item)
                 }
             } else {
                 for archive in immediateChildren(of: child) {
-                    if let item = try makeItem(archive, category: .xcodeArchives, tick: tick) {
+                    if let item = try makeItem(archive, category: .xcodeArchives, tick: tick, record: record) {
                         archiveItems.append(item)
                     }
                 }
@@ -275,10 +280,10 @@ nonisolated enum CleanScanner {
 
         let (vms, orbData) = CleanScanExclusions.vmRoots(home: home)
         var dockerItems = try immediateChildren(of: vms).compactMap {
-            try makeItem($0, category: .dockerData, command: .docker, tick: tick)
+            try makeItem($0, category: .dockerData, command: .docker, tick: tick, record: record)
         }
         let image = orbData.appendingPathComponent("data.img.raw")
-        if let item = try makeItem(image, category: .dockerData, command: .orbStack, tick: tick) {
+        if let item = try makeItem(image, category: .dockerData, command: .orbStack, tick: tick, record: record) {
             dockerItems.append(item)
         }
         results.append(CleanCategoryResult(id: .dockerData, items: sorted(dockerItems)))
@@ -292,6 +297,7 @@ nonisolated enum CleanScanner {
                 progress?(base + count)
             }
             runningTools = builds.runningTools
+            reclaims.merge(builds.reclaims) { _, new in new }
             if !builds.output.isEmpty {
                 results.append(CleanCategoryResult(id: .buildArtifacts, items: builds.output))
             }
@@ -310,28 +316,37 @@ nonisolated enum CleanScanner {
         var alreadyOffered = Set(oldItems.map { $0.url.standardizedFileURL })
         alreadyOffered.formUnion(duplicateDownloadItems.map { $0.url.standardizedFileURL })
         let personalRoots = CleanDevRoots.normalized(devRoots.map(\.path)) + [downloads]
-        let largeOld = try largeOldItems(in: personalRoots, now: now, excluding: alreadyOffered, exclusions: exclusions, tick: tick)
+        let largeOld = try largeOldItems(in: personalRoots, now: now, excluding: alreadyOffered, exclusions: exclusions, tick: tick, record: record)
         results.append(CleanCategoryResult(id: .largeOldFiles, items: largeOld))
 
         // Extended duplicates across the same roots (>=1 MB), keeping the newest
         // copy and excluding files already offered above so nothing counts twice.
         var duplicateExclusions = alreadyOffered
         duplicateExclusions.formUnion(largeOld.map { $0.url.standardizedFileURL })
-        let duplicateFiles = try extendedDuplicateItems(in: personalRoots, excluding: duplicateExclusions, exclusions: exclusions, tick: tick)
+        let duplicateFiles = try extendedDuplicateItems(in: personalRoots, excluding: duplicateExclusions, exclusions: exclusions, tick: tick, record: record)
         results.append(CleanCategoryResult(id: .duplicateFiles, items: duplicateFiles))
 
         progress?(examined)
-        return CleanScanResult(categories: results, runningBuildTools: runningTools)
+        // Only listed items: a family counts as freeable only when every member is one.
+        let listed = Set(results.lazy.flatMap(\.items).map(\.url))
+        return CleanScanResult(
+            categories: results, runningBuildTools: runningTools,
+            reclaim: CleanReclaimIndex(reclaims.filter { listed.contains($0.key) })
+        )
     }
 
     // MARK: - Helpers
 
+    /// `record` receives the space each listed clone frees.
     nonisolated static func codeSignCloneCategory(
-        root: URL, processes: [SystemProcessInfo]?, now: Date
+        root: URL, processes: [SystemProcessInfo]?, now: Date,
+        record: (URL, ItemReclaim) -> Void = { _, _ in }
     ) -> CleanCategoryResult {
         let live = processes ?? SystemProcessList.allProcesses()
-        let items = CodeSignCloneScanner.clones(in: root).filter { $0.allocatedSize > 0 }.map { clone in
-            CleanItem(
+        let clones = CodeSignCloneScanner.clones(in: root, estimatingReclaim: true).filter { $0.allocatedSize > 0 }
+        let items = clones.map { clone in
+            if let reclaim = clone.reclaim { record(clone.url, reclaim) }
+            return CleanItem(
                 url: clone.url, name: clone.url.lastPathComponent, allocatedSize: clone.allocatedSize,
                 modifiedAt: clone.createdAt, category: .browserCodeSignClones, detail: clone.browserBundleID,
                 codeSignBlock: CodeSignCloneScanner.blockReason(for: clone, processes: live, now: now)
@@ -344,6 +359,21 @@ nonisolated enum CleanScanner {
         let url: URL
         let size: Int64
         let modifiedAt: Date?
+    }
+
+    /// Records the space deleting one regular file frees.
+    private nonisolated static func recordFile(_ url: URL, size: Int64, _ record: (URL, ItemReclaim) -> Void) {
+        var tally = ReclaimTally()
+        tally.addFile(at: url, allocatedSize: size)
+        record(url, tally.finish())
+    }
+
+    /// An item for one regular file, recording the space deleting it frees.
+    private nonisolated static func fileItem(
+        _ file: FileRecord, category: CleanCategoryID, record: (URL, ItemReclaim) -> Void
+    ) -> CleanItem {
+        recordFile(file.url, size: file.size, record)
+        return CleanItem(url: file.url, name: file.url.lastPathComponent, allocatedSize: file.size, modifiedAt: file.modifiedAt, category: category)
     }
 
     private nonisolated static func sorted(_ items: [CleanItem]) -> [CleanItem] {
@@ -360,12 +390,15 @@ nonisolated enum CleanScanner {
 
     /// Builds one item for a file or directory, computing the recursive
     /// allocated size for directories. Returns nil for missing paths,
-    /// symlinks and empty directories.
+    /// symlinks and empty directories. `record` receives the space the item
+    /// frees; Docker data gets no estimate (deleting files inside a VM image
+    /// does not shrink the image).
     private nonisolated static func makeItem(
         _ url: URL,
         category: CleanCategoryID,
         command: CacheCleanup? = nil,
-        tick: () throws -> Void
+        tick: () throws -> Void,
+        record: (URL, ItemReclaim) -> Void
     ) throws -> CleanItem? {
         guard let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .contentModificationDateKey]),
               values.isSymbolicLink != true
@@ -373,8 +406,10 @@ nonisolated enum CleanScanner {
         if values.isRegularFile == true {
             let size = allocatedFileSize(url)
             guard size > 0 else { return nil }
+            if category != .dockerData { recordFile(url, size: size, record) }
             return CleanItem(url: url, name: url.lastPathComponent, allocatedSize: size, modifiedAt: values.contentModificationDate, category: category, cleanupCommand: command)
         }
+        var tally: ReclaimTally? = category == .dockerData ? nil : ReclaimTally()
         var total: Int64 = 0
         var newest: Date?
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .contentModificationDateKey]
@@ -390,13 +425,16 @@ nonisolated enum CleanScanner {
                     continue
                 }
                 guard values.isRegularFile == true else { continue }
-                total += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+                let size = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+                total += size
+                tally?.addFile(at: fileURL, allocatedSize: size)
                 if let date = values.contentModificationDate, date > (newest ?? .distantPast) {
                     newest = date
                 }
             }
         }
         guard total > 0 else { return nil }
+        if let tally { record(url, tally.finish()) }
         return CleanItem(url: url, name: url.lastPathComponent, allocatedSize: total, modifiedAt: newest, category: category, cleanupCommand: command)
     }
 
@@ -408,12 +446,13 @@ nonisolated enum CleanScanner {
     private nonisolated static func directoryCategory(
         _ id: CleanCategoryID,
         roots: [URL],
-        tick: () throws -> Void
+        tick: () throws -> Void,
+        record: (URL, ItemReclaim) -> Void
     ) throws -> CleanCategoryResult {
         var items: [CleanItem] = []
         for root in roots {
             for child in immediateChildren(of: root) {
-                if let item = try makeItem(child, category: id, tick: tick) {
+                if let item = try makeItem(child, category: id, tick: tick, record: record) {
                     items.append(item)
                 }
             }
@@ -501,13 +540,14 @@ nonisolated enum CleanScanner {
         maxAge: TimeInterval = largeFileAge,
         excluding: Set<URL> = [],
         exclusions: CleanScanExclusions = .virtualMachines(),
-        tick: () throws -> Void
+        tick: () throws -> Void,
+        record: (URL, ItemReclaim) -> Void = { _, _ in }
     ) throws -> [CleanItem] {
         let cutoff = now.addingTimeInterval(-maxAge)
         let files = try prunedRegularFiles(in: roots, minSize: minSize, exclusions: exclusions, tick: tick)
         let items = files
             .filter { ($0.modifiedAt ?? now) < cutoff && !excluding.contains($0.url.standardizedFileURL) }
-            .map { CleanItem(url: $0.url, name: $0.url.lastPathComponent, allocatedSize: $0.size, modifiedAt: $0.modifiedAt, category: .largeOldFiles) }
+            .map { fileItem($0, category: .largeOldFiles, record: record) }
         return sorted(items)
     }
 
@@ -519,10 +559,11 @@ nonisolated enum CleanScanner {
         minSize: Int64 = duplicateFileMinSize,
         excluding: Set<URL> = [],
         exclusions: CleanScanExclusions = .virtualMachines(),
-        tick: () throws -> Void
+        tick: () throws -> Void,
+        record: (URL, ItemReclaim) -> Void = { _, _ in }
     ) throws -> [CleanItem] {
         let candidates = try prunedRegularFiles(in: roots, minSize: minSize, exclusions: exclusions, tick: tick)
-        return try duplicateItems(in: candidates, category: .duplicateFiles, tick: tick)
+        return try duplicateItems(in: candidates, category: .duplicateFiles, tick: tick, record: record)
             .filter { !excluding.contains($0.url.standardizedFileURL) }
     }
 
@@ -531,7 +572,8 @@ nonisolated enum CleanScanner {
     private nonisolated static func duplicateItems(
         in files: [FileRecord],
         category: CleanCategoryID,
-        tick: () throws -> Void
+        tick: () throws -> Void,
+        record: (URL, ItemReclaim) -> Void
     ) throws -> [CleanItem] {
         var bySize: [Int64: [FileRecord]] = [:]
         for file in files {
@@ -549,7 +591,7 @@ nonisolated enum CleanScanner {
             for (_, copies) in byDigest where copies.count > 1 {
                 let keep = copies.max { ($0.modifiedAt ?? .distantPast) < ($1.modifiedAt ?? .distantPast) }
                 for copy in copies where copy.url != keep?.url {
-                    items.append(CleanItem(url: copy.url, name: copy.url.lastPathComponent, allocatedSize: copy.size, modifiedAt: copy.modifiedAt, category: category))
+                    items.append(fileItem(copy, category: category, record: record))
                 }
             }
         }

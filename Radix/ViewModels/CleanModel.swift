@@ -12,6 +12,10 @@ final class CleanModel: ObservableObject {
     @Published var selectedIDs: Set<URL> = []
     @Published var expandedCategory: CleanCategoryID?
     @Published private(set) var runningBuildTools: [String] = []
+    /// Estimated space freed by cleaning every cleanable item, refreshed with `categories`.
+    private(set) var estimatedCleanableSize: Int64 = 0
+    private var reclaim = CleanReclaimIndex.empty
+    private var categoryEstimates: [CleanCategoryID: Int64] = [:]
 
     @Published private(set) var runningCommand: CacheCleanup?
     @Published private(set) var cleanupResult: CacheCleanupExecutor.Result?
@@ -60,11 +64,28 @@ final class CleanModel: ObservableObject {
     }
 
     var totalCleanableSize: Int64 {
-        categories.lazy.flatMap(\.items).reduce(0) { total, item in
-            let available = item.cleanupCommand.map(availableCommands.contains) ?? false
-            let removableClone = item.deletesPermanently && item.codeSignBlock == nil
-            return total + (item.canTrash || removableClone || (item.category != .dockerData && available) ? item.allocatedSize : 0)
-        }
+        categories.lazy.flatMap(\.items).filter(isCleanable).reduce(0) { $0 + $1.allocatedSize }
+    }
+
+    private func isCleanable(_ item: CleanItem) -> Bool {
+        let available = item.cleanupCommand.map(availableCommands.contains) ?? false
+        let removableClone = item.deletesPermanently && item.codeSignBlock == nil
+        return item.canTrash || removableClone || (item.category != .dockerData && available)
+    }
+
+    /// Estimated space deleting `items` frees, counting storage they share with
+    /// anything else as kept. Docker data has no estimate and counts as 0.
+    func freedSize(for items: some Sequence<CleanItem>) -> Int64 {
+        reclaim.reclaimableBytes(for: items.lazy.filter { $0.category != .dockerData }.map(\.url))
+    }
+
+    func estimatedSize(for category: CleanCategoryID) -> Int64 {
+        categoryEstimates[category] ?? 0
+    }
+
+    private func updateEstimates() {
+        estimatedCleanableSize = freedSize(for: categories.lazy.flatMap(\.items).filter(isCleanable))
+        categoryEstimates = Dictionary(categories.map { ($0.id, freedSize(for: $0.items)) }) { first, _ in first }
     }
 
     func size(for risk: CleanRisk) -> Int64 {
@@ -83,9 +104,17 @@ final class CleanModel: ObservableObject {
         selectedItems.reduce(0) { $0 + $1.allocatedSize }
     }
 
+    var selectedFreedSize: Int64 {
+        freedSize(for: selectedItems)
+    }
+
     /// Browser clones that are not in use and old enough to remove now.
     var removableClones: [CleanItem] {
         categories.first { $0.id == .browserCodeSignClones }?.items.filter { $0.codeSignBlock == nil } ?? []
+    }
+
+    var removableClonesFreedSize: Int64 {
+        freedSize(for: removableClones)
     }
 
     /// Permanently removes the listed removable clones after the user confirmed.
@@ -188,6 +217,8 @@ final class CleanModel: ObservableObject {
         let commands = Set(result.categories.flatMap(\.items).compactMap(\.cleanupCommand))
         availableCommands = commands.filter { executor.resolve($0) != nil }
         categories = result.categories
+        reclaim = result.reclaim
+        updateEstimates()
         runningBuildTools = result.runningBuildTools
         scannedAt = Date()
         let live = Set(result.categories.flatMap(\.items).filter(\.canTrash).map(\.url))
@@ -245,6 +276,8 @@ final class CleanModel: ObservableObject {
         categories = categories.map { result in
             CleanCategoryResult(id: result.id, items: result.items.filter { !removed.contains($0.url) })
         }
+        // Keeps the index: remaining estimates may be slightly stale until the next scan.
+        updateEstimates()
         selectedIDs.subtract(removed)
     }
 }
