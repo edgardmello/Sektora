@@ -13,6 +13,8 @@ struct ScannerSymlinkTests {
 
     /// `root/target/` (empty), `root/link0…9` linking to it, and `root/dir0…9`
     /// each holding 20 regular files of 4096 bytes.
+    /// The bug needs a link enumerated right before a `dirN` folder; interleaved names make
+    /// APFS's name-hash order do that deterministically (the unfixed code counted 160 of 200).
     private func makeFixture(at root: URL, modifiedAt: Date? = nil) throws {
         let manager = FileManager.default
         let target = root.appendingPathComponent("target", isDirectory: true)

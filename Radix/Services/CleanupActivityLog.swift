@@ -57,4 +57,3 @@ nonisolated struct CleanupActivityLog: Sendable {
         ["[manual] moved to Trash: \(urls.count) items, \(bytes) B"] + urls.map { "  trashed \($0.path)" }
     }
 }
-

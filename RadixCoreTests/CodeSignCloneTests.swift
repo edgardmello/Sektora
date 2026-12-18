@@ -298,4 +298,3 @@ struct CodeSignCloneTests {
         #expect(text.contains("  trashed \(url.path)\n"))
     }
 }
-
