@@ -15,7 +15,7 @@ nonisolated enum CacheCleanup: Sendable, Equatable {
 
     var arguments: [String] {
         switch self {
-        case .uv: ["cache", "prune"]
+        case .uv: ["cache", "clean"]
         case .npm: ["cache", "clean", "--force"]
         case .npx: ["cache", "npx", "rm", "--force"]
         case .brew: ["cleanup", "--prune=all"]

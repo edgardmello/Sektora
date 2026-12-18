@@ -466,6 +466,7 @@ final class AppModel: ObservableObject {
         observeMountedVolumes()
         observePreferences()
         observeAutomaticFolderRefresh()
+        clean.startCloneSchedule { [weak self] in self?.isReadOnlyMode ?? true }
     }
 
     isolated deinit {

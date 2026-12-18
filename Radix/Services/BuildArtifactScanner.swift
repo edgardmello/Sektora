@@ -74,6 +74,8 @@ nonisolated enum BuildArtifactScanner {
         let dependencies: [CleanItem]
         let trackedOutput: [CleanItem]
         let runningTools: [String]
+        /// Space each item frees, keyed by item URL.
+        let reclaims: [URL: ItemReclaim]
     }
 
     /// Pure classification used by the walk and by tests: returns the matching
@@ -120,6 +122,7 @@ nonisolated enum BuildArtifactScanner {
     ) async throws -> Result {
         var output: [CleanItem] = []
         var dependencies: [CleanItem] = []
+        var reclaims: [URL: ItemReclaim] = [:]
         var examined = 0
         var seen: Set<String> = []  // case-insensitive path dedup (APFS)
 
@@ -129,7 +132,7 @@ nonisolated enum BuildArtifactScanner {
             walk(
                 root, depth: 0, project: nil, maxDepth: maxDepth,
                 fileManager: fileManager, exclusions: exclusions, seen: &seen,
-                output: &output, dependencies: &dependencies, examined: &examined
+                output: &output, dependencies: &dependencies, reclaims: &reclaims, examined: &examined
             )
             progress?(examined)
         }
@@ -159,7 +162,8 @@ nonisolated enum BuildArtifactScanner {
             output: safeOutput.sorted(by: sorter),
             dependencies: dependencies.sorted(by: sorter),
             trackedOutput: tracked.sorted(by: sorter),
-            runningTools: runningBuildTools(processes: processes)
+            runningTools: runningBuildTools(processes: processes),
+            reclaims: reclaims
         )
     }
 
@@ -173,6 +177,7 @@ nonisolated enum BuildArtifactScanner {
         seen: inout Set<String>,
         output: inout [CleanItem],
         dependencies: inout [CleanItem],
+        reclaims: inout [URL: ItemReclaim],
         examined: inout Int
     ) {
         guard depth <= maxDepth, !Task.isCancelled else { return }
@@ -198,8 +203,10 @@ nonisolated enum BuildArtifactScanner {
                 guard !seen.contains(key) else { continue }
                 seen.insert(key)
                 examined += 1
-                let measurement = (try? DirectorySizeMeasurer.measure(child))
+                var tally: ReclaimTally? = ReclaimTally()
+                let measurement = (try? DirectorySizeMeasurer.measure(child, tally: &tally))
                     ?? DirectorySizeMeasurer.Measurement(allocatedSize: 0, fileCount: 0)
+                reclaims[child] = tally?.finish()
                 let modified = (try? child.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
                 let item = CleanItem(
                     url: child, name: name, allocatedSize: measurement.allocatedSize,
@@ -213,7 +220,7 @@ nonisolated enum BuildArtifactScanner {
             walk(
                 child, depth: depth + 1, project: context, maxDepth: maxDepth,
                 fileManager: fileManager, exclusions: exclusions, seen: &seen,
-                output: &output, dependencies: &dependencies, examined: &examined
+                output: &output, dependencies: &dependencies, reclaims: &reclaims, examined: &examined
             )
         }
     }

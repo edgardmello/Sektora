@@ -13,6 +13,7 @@ struct CleanView: View {
     @State private var pendingCleanup: CleanItem?
     @State private var isConfirmingTrash = false
     @State private var isMovingToTrash = false
+    @State private var isConfirmingCloneDeletion = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,8 +27,13 @@ struct CleanView: View {
                     Text(verbatim: command.display)
                     Button(String(localized: "Cancel")) { model.cancelCleanup() }
                 }.padding(.top, 8)
+            } else if model.isDeletingClones {
+                ProgressView().controlSize(.small).padding(.top, 8)
             } else if let result = model.cleanupResult {
                 Text(result.message).padding(.top, 8)
+            }
+            if let report = model.cloneReport, !model.isDeletingClones {
+                Text(report.message).padding(.top, 8)
             }
             footer
         }
@@ -47,6 +53,25 @@ struct CleanView: View {
                 item.cleanupCommand == .brew ? String(localized: "Homebrew also removes old installed versions.") : "",
                 spaceWarning
             ].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+        }
+        .alert(
+            String(
+                format: String(localized: "Delete %lld browser copies permanently?", comment: "Confirmation title for permanently deleting unused browser code-signing copies."),
+                model.removableClones.count
+            ),
+            isPresented: $isConfirmingCloneDeletion
+        ) {
+            Button(String(localized: "Delete permanently", comment: "Confirm button for permanently deleting unused browser copies."), role: .destructive) {
+                Task { await model.deleteRemovableClones(readOnly: isReadOnly()) }
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {}
+        } message: {
+            Text(
+                String(
+                    format: String(localized: "Frees about %@. Each copy is checked again right before removal, and copies a running browser uses are skipped.", comment: "Confirmation message for permanently deleting unused browser copies: estimated space freed."),
+                    RadixFormatters.size(model.removableClonesFreedSize)
+                )
+            )
         }
         .confirmationDialog(
             String(
@@ -87,7 +112,7 @@ struct CleanView: View {
             } label: {
                 Label(String(localized: "Scan again", comment: "Button to rescan for large files."), systemImage: "arrow.clockwise")
             }
-            .disabled(model.isScanning || model.runningCommand != nil)
+            .disabled(model.isScanning || model.runningCommand != nil || model.isDeletingClones)
 
             Button(action: close) {
                 Image(systemName: "xmark")
@@ -103,6 +128,19 @@ struct CleanView: View {
             return String(localized: "Scanning cleanable data…", comment: "Progress subtitle while scanning clean categories.")
         }
         let total = RadixFormatters.size(model.totalCleanableSize)
+        if CleanReclaimIndex.isMeaningfullyLower(freed: model.estimatedCleanableSize, listed: model.totalCleanableSize) {
+            let freed = RadixFormatters.size(model.estimatedCleanableSize)
+            if let scannedAt = model.scannedAt {
+                return String(
+                    format: String(localized: "~%1$@ freed of %2$@ listed · scanned %3$@", comment: "Clean summary: estimated space freed, listed size and relative scan time."),
+                    freed, total, RadixFormatters.date(scannedAt)
+                )
+            }
+            return String(
+                format: String(localized: "~%1$@ freed of %2$@ listed", comment: "Clean summary without a scan time: estimated space freed and listed size."),
+                freed, total
+            )
+        }
         if let scannedAt = model.scannedAt {
             return String(
                 format: String(localized: "%@ cleanable · scanned %@", comment: "Clean summary: total size and relative scan time."),
@@ -234,7 +272,8 @@ struct CleanView: View {
                     Text(
                         String(
                             format: String(localized: "%lld items · %@", comment: "Clean category summary: item count and total size."),
-                            category.items.count, RadixFormatters.size(category.totalSize)
+                            category.items.count,
+                            sizeLabel(listed: category.totalSize, freed: model.estimatedSize(for: category.id))
                         )
                     )
                     .font(.callout.monospacedDigit())
@@ -248,6 +287,10 @@ struct CleanView: View {
 
             if isExpanded {
                 Divider()
+                if category.id == .browserCodeSignClones {
+                    cloneControls
+                    Divider()
+                }
                 if category.items.contains(where: \.canTrash) {
                     HStack(spacing: 10) {
                         Button(String(localized: "Select all", comment: "Button to select every item in a clean category.")) {
@@ -265,27 +308,62 @@ struct CleanView: View {
                     .padding(.vertical, 6)
                     Divider()
                 }
-                if category.id.isBuildCategory {
-                    ForEach(projectGroups(category.items), id: \.root.path) { group in
-                        projectHeader(group)
-                        ForEach(group.items) { item in
-                            itemRow(item)
-                            if item.id != group.items.last?.id {
-                                Divider().padding(.leading, 40)
-                            }
-                        }
-                    }
-                } else {
-                    ForEach(category.items) { item in
+                categoryRows(category)
+            }
+        }
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// Renders only the model's visible page of rows, lazily, so expanding a
+    /// category with thousands of items stays responsive.
+    private func categoryRows(_ category: CleanCategoryResult) -> some View {
+        let visible = model.visibleItems(in: category)
+        let hidden = model.hiddenItemCount(in: category)
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            if category.id.isBuildCategory {
+                ForEach(projectGroups(visible), id: \.root.path) { group in
+                    projectHeader(group)
+                    ForEach(group.items) { item in
                         itemRow(item)
-                        if item.id != category.items.last?.id {
+                        if item.id != group.items.last?.id {
                             Divider().padding(.leading, 40)
                         }
                     }
                 }
+            } else {
+                ForEach(visible) { item in
+                    itemRow(item)
+                    if item.id != visible.last?.id {
+                        Divider().padding(.leading, 40)
+                    }
+                }
+            }
+            if hidden > 0 {
+                Divider()
+                HStack(spacing: 10) {
+                    Button(
+                        String(
+                            localized: "Show \(min(CleanModel.rowPageSize, hidden)) More",
+                            comment: "Action that reveals more items of a long list."
+                        )
+                    ) {
+                        model.showMoreRows()
+                    }
+                    .font(.caption)
+                    Text(
+                        String(
+                            localized: "\(hidden) more not shown",
+                            comment: "Caption with the number of clean category items not yet listed."
+                        )
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
             }
         }
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private struct ProjectGroup {
@@ -406,20 +484,81 @@ struct CleanView: View {
                 }
                 Button(String(localized: "Clean cache")) { pendingCleanup = item }
                     .disabled(!model.availableCommands.contains(command) || isReadOnly() ||
-                              model.runningCommand != nil || model.isScanning || isMovingToTrash)
+                              model.runningCommand != nil || model.isScanning || isMovingToTrash ||
+                              model.isDeletingClones)
+            } else if item.deletesPermanently {
+                if let block = item.codeSignBlock {
+                    Text(block.message).font(.caption).foregroundStyle(.orange)
+                }
             } else if !item.canTrash {
                 Text(String(localized: "Size only")).font(.caption).foregroundStyle(.secondary)
             }
-            Text(RadixFormatters.size(item.allocatedSize))
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
+            itemSize(item)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
     }
 
+    private func itemSize(_ item: CleanItem) -> some View {
+        let freed = model.estimatedSize(for: item)
+        return VStack(alignment: .trailing, spacing: 0) {
+            Text(RadixFormatters.size(item.allocatedSize))
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+            if let freed, CleanReclaimIndex.isMeaningfullyLower(freed: freed, listed: item.allocatedSize) {
+                Text(
+                    String(
+                        format: String(localized: "frees ~%@", comment: "Clean item caption: estimated space freed by removing the item."),
+                        RadixFormatters.size(freed)
+                    )
+                )
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// The listed size, followed by the estimated space freed when there is one
+    /// and it is meaningfully lower.
+    private func sizeLabel(listed: Int64, freed: Int64?) -> String {
+        guard let freed, CleanReclaimIndex.isMeaningfullyLower(freed: freed, listed: listed) else {
+            return RadixFormatters.size(listed)
+        }
+        return String(
+            format: String(localized: "%1$@ · frees ~%2$@", comment: "Listed size and estimated space freed."),
+            RadixFormatters.size(listed), RadixFormatters.size(freed)
+        )
+    }
+
+    private var cloneControls: some View {
+        let removable = model.removableClones
+        let busy = model.isDeletingClones || model.isScanning || model.runningCommand != nil || isMovingToTrash
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(String(localized: "Chromium browsers copy themselves here at each launch or update and often never remove the copies. Unused copies are deleted permanently, because the Trash would not free the space.", comment: "Explanation of browser code-signing copies in the clean tool."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button(String(
+                    format: String(localized: "Delete %lld unused copies (%@)", comment: "Button to permanently delete unused browser copies: count and total size."),
+                    removable.count, sizeLabel(listed: removable.reduce(0) { $0 + $1.allocatedSize }, freed: model.removableClonesFreedSize)
+                )) {
+                    isConfirmingCloneDeletion = true
+                }
+                .disabled(removable.isEmpty || busy || isReadOnly())
+                Spacer()
+            }
+            Toggle(String(localized: "Delete unused copies older than 24 hours every week", comment: "Toggle for the weekly automatic removal of unused browser copies."), isOn: $model.autoDeletesClones)
+                .toggleStyle(.checkbox)
+                .font(.caption)
+                .help(String(localized: "Runs while Sektora is open. Every removal is logged in ~/Library/Logs/Sektora/cleanup.log.", comment: "Help for the weekly automatic removal of unused browser copies."))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
     private var spaceWarning: String {
-        String(localized: "APFS clones and shared storage can reduce the space freed below the listed size.")
+        String(localized: "“Frees” accounts for APFS clones and hard links. Local Time Machine snapshots can keep deleted data on disk for a while.", comment: "Explains how the estimated space freed is measured and why free space can lag behind.")
     }
 
     private var footer: some View {
@@ -428,7 +567,7 @@ struct CleanView: View {
                 Text(
                     String(
                         format: String(localized: "%lld selected · %@", comment: "Selection summary: count and total size."),
-                        model.selectedItems.count, RadixFormatters.size(model.selectedSize)
+                        model.selectedItems.count, sizeLabel(listed: model.selectedSize, freed: model.selectedFreedSize)
                     )
                 )
                 .font(.callout.monospacedDigit())
@@ -451,7 +590,8 @@ struct CleanView: View {
                     Label(String(localized: "Move to Trash", comment: "Confirm button for trashing selected large files."), systemImage: "trash")
                 }
             }
-            .disabled(model.selectedItems.isEmpty || isMovingToTrash || model.runningCommand != nil || isReadOnly())
+            .disabled(model.selectedItems.isEmpty || isMovingToTrash || model.runningCommand != nil ||
+                      model.isDeletingClones || isReadOnly())
             .keyboardShortcut(.delete, modifiers: [])
         }
         .padding(.horizontal, 16)
@@ -464,7 +604,7 @@ struct CleanView: View {
         isMovingToTrash = true
         Task {
             let moved = await trash(urls)
-            model.removeItems(moved)
+            model.recordMovedToTrash(moved)
             isMovingToTrash = false
         }
     }
@@ -517,6 +657,8 @@ extension CleanCategoryID {
         switch self {
         case .userCaches:
             String(localized: "User Caches", comment: "Clean category for per-app caches.")
+        case .browserCodeSignClones:
+            String(localized: "Browser Code-Signing Copies", comment: "Clean category for copies Chromium browsers leave in the temporary folder.")
         case .xdgCaches:
             String(localized: "XDG Caches", comment: "Clean category for cache folders in ~/.cache.")
         case .browserCaches:
@@ -553,6 +695,7 @@ extension CleanCategoryID {
     var symbolName: String {
         switch self {
         case .userCaches, .xdgCaches: "internaldrive"
+        case .browserCodeSignClones: "square.on.square.dashed"
         case .browserCaches: "globe"
         case .systemLogs: "doc.text"
         case .xcodeDerivedData: "hammer"
@@ -587,5 +730,27 @@ private extension CacheCleanupExecutor.Result {
         case .failed:
             return String(localized: "Cleanup failed. Check that the tool is ready.")
         }
+    }
+}
+
+private extension CodeSignCloneBlock {
+    var message: String {
+        switch self {
+        case .inUse:
+            String(localized: "In use by a running browser", comment: "Why a browser copy cannot be deleted: a running process uses it.")
+        case .processListUnavailable:
+            String(localized: "Kept: running apps could not be checked", comment: "Why a browser copy cannot be deleted: the process list is unavailable.")
+        case .tooRecent:
+            String(localized: "Less than 24 hours old while the browser runs", comment: "Why a browser copy cannot be deleted: it is recent and its browser is running.")
+        }
+    }
+}
+
+private extension CodeSignClonePruneReport {
+    var message: String {
+        String(
+            format: String(localized: "Deleted %1$lld copies, skipped %2$lld. Free space gained: %3$@", comment: "Result of deleting browser copies: deleted count, skipped count and measured free space gained."),
+            removed.count, skipped.count + failed.count, RadixFormatters.size(freedBytes ?? removedBytes)
+        )
     }
 }
