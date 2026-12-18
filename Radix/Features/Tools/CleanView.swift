@@ -309,27 +309,62 @@ struct CleanView: View {
                     .padding(.vertical, 6)
                     Divider()
                 }
-                if category.id.isBuildCategory {
-                    ForEach(projectGroups(category.items), id: \.root.path) { group in
-                        projectHeader(group)
-                        ForEach(group.items) { item in
-                            itemRow(item)
-                            if item.id != group.items.last?.id {
-                                Divider().padding(.leading, 40)
-                            }
-                        }
-                    }
-                } else {
-                    ForEach(category.items) { item in
+                categoryRows(category)
+            }
+        }
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// Renders only the model's visible page of rows, lazily, so expanding a
+    /// category with thousands of items stays responsive.
+    private func categoryRows(_ category: CleanCategoryResult) -> some View {
+        let visible = model.visibleItems(in: category)
+        let hidden = model.hiddenItemCount(in: category)
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            if category.id.isBuildCategory {
+                ForEach(projectGroups(visible), id: \.root.path) { group in
+                    projectHeader(group)
+                    ForEach(group.items) { item in
                         itemRow(item)
-                        if item.id != category.items.last?.id {
+                        if item.id != group.items.last?.id {
                             Divider().padding(.leading, 40)
                         }
                     }
                 }
+            } else {
+                ForEach(visible) { item in
+                    itemRow(item)
+                    if item.id != visible.last?.id {
+                        Divider().padding(.leading, 40)
+                    }
+                }
+            }
+            if hidden > 0 {
+                Divider()
+                HStack(spacing: 10) {
+                    Button(
+                        String(
+                            format: String(localized: "Show %lld more", comment: "Button that reveals the next page of items in a long clean category."),
+                            min(CleanModel.rowPageSize, hidden)
+                        )
+                    ) {
+                        model.showMoreRows()
+                    }
+                    .font(.caption)
+                    Text(
+                        String(
+                            format: String(localized: "%lld more not shown", comment: "Caption with the number of clean category items not yet listed."),
+                            hidden
+                        )
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
             }
         }
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private struct ProjectGroup {

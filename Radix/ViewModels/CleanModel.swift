@@ -10,7 +10,13 @@ final class CleanModel: ObservableObject {
     @Published private(set) var scannedAt: Date?
     @Published private(set) var examinedItemCount = 0
     @Published var selectedIDs: Set<URL> = []
-    @Published var expandedCategory: CleanCategoryID?
+    @Published var expandedCategory: CleanCategoryID? {
+        didSet { visibleRowLimit = Self.rowPageSize }
+    }
+    /// Rows rendered for the expanded category; long categories page in
+    /// `rowPageSize` steps so expanding them stays responsive.
+    @Published private(set) var visibleRowLimit = rowPageSize
+    static let rowPageSize = 200
     @Published private(set) var runningBuildTools: [String] = []
     /// Estimated space freed by cleaning every cleanable item, refreshed with `categories`.
     private(set) var estimatedCleanableSize: Int64 = 0
@@ -221,8 +227,22 @@ final class CleanModel: ObservableObject {
         updateEstimates()
         runningBuildTools = result.runningBuildTools
         scannedAt = Date()
+        visibleRowLimit = Self.rowPageSize
         let live = Set(result.categories.flatMap(\.items).filter(\.canTrash).map(\.url))
         selectedIDs.formIntersection(live)
+    }
+
+    /// The first `visibleRowLimit` items of `category`, in scanner order.
+    func visibleItems(in category: CleanCategoryResult) -> [CleanItem] {
+        Array(category.items.prefix(visibleRowLimit))
+    }
+
+    func hiddenItemCount(in category: CleanCategoryResult) -> Int {
+        max(0, category.items.count - visibleRowLimit)
+    }
+
+    func showMoreRows() {
+        visibleRowLimit += Self.rowPageSize
     }
 
     func toggleSelection(_ url: URL) {
