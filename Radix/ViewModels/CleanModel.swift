@@ -16,25 +16,54 @@ final class CleanModel: ObservableObject {
     @Published private(set) var runningCommand: CacheCleanup?
     @Published private(set) var cleanupResult: CacheCleanupExecutor.Result?
     @Published private(set) var availableCommands: Set<CacheCleanup> = []
+    @Published private(set) var isDeletingClones = false
+    @Published private(set) var cloneReport: CodeSignClonePruneReport?
+    /// Opt-in weekly unattended removal of unused browser clones.
+    @Published var autoDeletesClones: Bool {
+        didSet { defaults.set(autoDeletesClones, forKey: Self.autoDeleteKey) }
+    }
     private let executor: CacheCleanupExecutor
+    private let cloneRemover: CodeSignCloneRemover
+    private let codeSignCloneRoot: URL?
+    private let activityLog: CleanupActivityLog
+    private let defaults: UserDefaults
     let devRootsStore: CleanDevRootsStore
     private var cleanupTask: Task<CacheCleanupExecutor.Result, Never>?
     private var scanTask: Task<Void, Never>?
+    private var scheduleTask: Task<Void, Never>?
 
-    init(devRootsStore: CleanDevRootsStore = CleanDevRootsStore(), executor: CacheCleanupExecutor = .init()) {
+    private static let autoDeleteKey = "clean.autoDeleteCodeSignClones"
+    private static let lastAutoDeleteKey = "clean.lastAutoDeleteCodeSignClones"
+    private static let scheduleCheckInterval: Duration = .seconds(3600)
+
+    init(
+        devRootsStore: CleanDevRootsStore = CleanDevRootsStore(),
+        executor: CacheCleanupExecutor = .init(),
+        cloneRemover: CodeSignCloneRemover = .init(),
+        codeSignCloneRoot: URL? = CodeSignCloneScanner.userRoot(),
+        activityLog: CleanupActivityLog = .standard,
+        defaults: UserDefaults = .standard
+    ) {
         self.executor = executor
         self.devRootsStore = devRootsStore
+        self.cloneRemover = cloneRemover
+        self.codeSignCloneRoot = codeSignCloneRoot
+        self.activityLog = activityLog
+        self.defaults = defaults
+        self.autoDeletesClones = defaults.bool(forKey: Self.autoDeleteKey)
     }
 
     deinit {
         cleanupTask?.cancel()
         scanTask?.cancel()
+        scheduleTask?.cancel()
     }
 
     var totalCleanableSize: Int64 {
         categories.lazy.flatMap(\.items).reduce(0) { total, item in
             let available = item.cleanupCommand.map(availableCommands.contains) ?? false
-            return total + (item.canTrash || (item.category != .dockerData && available) ? item.allocatedSize : 0)
+            let removableClone = item.deletesPermanently && item.codeSignBlock == nil
+            return total + (item.canTrash || removableClone || (item.category != .dockerData && available) ? item.allocatedSize : 0)
         }
     }
 
@@ -54,8 +83,64 @@ final class CleanModel: ObservableObject {
         selectedItems.reduce(0) { $0 + $1.allocatedSize }
     }
 
+    /// Browser clones that are not in use and old enough to remove now.
+    var removableClones: [CleanItem] {
+        categories.first { $0.id == .browserCodeSignClones }?.items.filter { $0.codeSignBlock == nil } ?? []
+    }
+
+    /// Permanently removes the listed removable clones after the user confirmed.
+    /// Each clone is revalidated and its processes rechecked right before removal.
+    func deleteRemovableClones(readOnly: Bool) async {
+        let urls = removableClones.map(\.url)
+        guard !readOnly, !isScanning, !isDeletingClones, runningCommand == nil,
+              !urls.isEmpty, let root = codeSignCloneRoot else { return }
+        await runCloneRemoval(trigger: "manual") { remover in
+            remover.prune(urls, root: root, requireMinimumAge: false)
+        }
+    }
+
+    /// Checks hourly while the app runs; removes unused clones older than
+    /// 24 hours once a week when the user turned it on.
+    func startCloneSchedule(isReadOnly: @escaping @MainActor () -> Bool) {
+        guard scheduleTask == nil else { return }
+        scheduleTask = Task { [weak self] in
+            while !Task.isCancelled {
+                // Hold the model only while checking, never across the sleep.
+                if let model = self {
+                    await model.runScheduledCloneRemovalIfDue(readOnly: isReadOnly())
+                } else {
+                    return
+                }
+                try? await Task.sleep(for: Self.scheduleCheckInterval)
+            }
+        }
+    }
+
+    func runScheduledCloneRemovalIfDue(readOnly: Bool, now: Date = Date()) async {
+        let lastRun = defaults.object(forKey: Self.lastAutoDeleteKey) as? Date
+        guard autoDeletesClones, !readOnly, !isDeletingClones, runningCommand == nil,
+              let root = codeSignCloneRoot, CodeSignCloneSchedule.isDue(lastRun: lastRun, now: now)
+        else { return }
+        defaults.set(now, forKey: Self.lastAutoDeleteKey)
+        await runCloneRemoval(trigger: "scheduled") { remover in
+            remover.pruneEligible(root: root, requireMinimumAge: true)
+        }
+    }
+
+    private func runCloneRemoval(
+        trigger: String,
+        _ work: @escaping @Sendable (CodeSignCloneRemover) -> CodeSignClonePruneReport
+    ) async {
+        isDeletingClones = true
+        let report = await Task.detached(priority: .utility) { [cloneRemover] in work(cloneRemover) }.value
+        activityLog.append(CleanupActivityLog.lines(for: report, trigger: trigger))
+        cloneReport = report
+        isDeletingClones = false
+        removeItems(report.removed)
+    }
+
     func runConfirmedCleanup(_ item: CleanItem, readOnly: Bool) async {
-        guard !readOnly, !isScanning, runningCommand == nil,
+        guard !readOnly, !isScanning, !isDeletingClones, runningCommand == nil,
               let command = item.cleanupCommand, availableCommands.contains(command),
               categories.contains(where: { $0.items.contains(item) }) else { return }
         runningCommand = command
@@ -64,7 +149,9 @@ final class CleanModel: ObservableObject {
             await executor.execute(item)
         }
         cleanupTask = task
-        cleanupResult = await task.value
+        let result = await task.value
+        cleanupResult = result
+        activityLog.append(["[manual] \(command.display) at \(item.url.path): \(result)"])
         cleanupTask = nil
         runningCommand = nil
         refresh()
@@ -77,13 +164,14 @@ final class CleanModel: ObservableObject {
     /// Runs a full clean scan. Replaces any in-flight scan; keeps previous
     /// results visible meanwhile.
     func refresh() {
-        guard runningCommand == nil else { return }
+        guard runningCommand == nil, !isDeletingClones else { return }
         scanTask?.cancel()
         isScanning = true
         let devRoots = devRootsStore.load()
+        let cloneRoot = codeSignCloneRoot
         scanTask = Task { [weak self] in
             let model = self
-            let result = try? await CleanScanner.scan(devRoots: devRoots) { count in
+            let result = try? await CleanScanner.scan(devRoots: devRoots, codeSignCloneRoot: cloneRoot) { count in
                 Task { @MainActor in
                     model?.examinedItemCount = count
                 }

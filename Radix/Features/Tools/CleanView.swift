@@ -13,6 +13,7 @@ struct CleanView: View {
     @State private var pendingCleanup: CleanItem?
     @State private var isConfirmingTrash = false
     @State private var isMovingToTrash = false
+    @State private var isConfirmingCloneDeletion = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,8 +27,13 @@ struct CleanView: View {
                     Text(verbatim: command.display)
                     Button(String(localized: "Cancel")) { model.cancelCleanup() }
                 }.padding(.top, 8)
+            } else if model.isDeletingClones {
+                ProgressView().controlSize(.small).padding(.top, 8)
             } else if let result = model.cleanupResult {
                 Text(result.message).padding(.top, 8)
+            }
+            if let report = model.cloneReport, !model.isDeletingClones {
+                Text(report.message).padding(.top, 8)
             }
             footer
         }
@@ -47,6 +53,25 @@ struct CleanView: View {
                 item.cleanupCommand == .brew ? String(localized: "Homebrew also removes old installed versions.") : "",
                 spaceWarning
             ].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+        }
+        .alert(
+            String(
+                format: String(localized: "Delete %lld browser copies permanently?", comment: "Confirmation title for permanently deleting unused browser code-signing copies."),
+                model.removableClones.count
+            ),
+            isPresented: $isConfirmingCloneDeletion
+        ) {
+            Button(String(localized: "Delete permanently", comment: "Confirm button for permanently deleting unused browser copies."), role: .destructive) {
+                Task { await model.deleteRemovableClones(readOnly: isReadOnly()) }
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {}
+        } message: {
+            Text(
+                String(
+                    format: String(localized: "%@ will be deleted permanently. Each copy is checked again right before removal, and copies a running browser uses are skipped.", comment: "Confirmation message for permanently deleting unused browser copies."),
+                    RadixFormatters.size(model.removableClones.reduce(0) { $0 + $1.allocatedSize })
+                )
+            )
         }
         .confirmationDialog(
             String(
@@ -248,6 +273,10 @@ struct CleanView: View {
 
             if isExpanded {
                 Divider()
+                if category.id == .browserCodeSignClones {
+                    cloneControls
+                    Divider()
+                }
                 if category.items.contains(where: \.canTrash) {
                     HStack(spacing: 10) {
                         Button(String(localized: "Select all", comment: "Button to select every item in a clean category.")) {
@@ -407,6 +436,10 @@ struct CleanView: View {
                 Button(String(localized: "Clean cache")) { pendingCleanup = item }
                     .disabled(!model.availableCommands.contains(command) || isReadOnly() ||
                               model.runningCommand != nil || model.isScanning || isMovingToTrash)
+            } else if item.deletesPermanently {
+                if let block = item.codeSignBlock {
+                    Text(block.message).font(.caption).foregroundStyle(.orange)
+                }
             } else if !item.canTrash {
                 Text(String(localized: "Size only")).font(.caption).foregroundStyle(.secondary)
             }
@@ -416,6 +449,33 @@ struct CleanView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+    }
+
+    private var cloneControls: some View {
+        let removable = model.removableClones
+        let busy = model.isDeletingClones || model.isScanning || model.runningCommand != nil || isMovingToTrash
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(String(localized: "Chromium browsers copy themselves here at each launch or update and often never remove the copies. Unused copies are deleted permanently, because the Trash would not free the space.", comment: "Explanation of browser code-signing copies in the clean tool."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button(String(
+                    format: String(localized: "Delete %lld unused copies (%@)", comment: "Button to permanently delete unused browser copies: count and total size."),
+                    removable.count, RadixFormatters.size(removable.reduce(0) { $0 + $1.allocatedSize })
+                )) {
+                    isConfirmingCloneDeletion = true
+                }
+                .disabled(removable.isEmpty || busy || isReadOnly())
+                Spacer()
+            }
+            Toggle(String(localized: "Delete unused copies older than 24 hours every week", comment: "Toggle for the weekly automatic removal of unused browser copies."), isOn: $model.autoDeletesClones)
+                .toggleStyle(.checkbox)
+                .font(.caption)
+                .help(String(localized: "Runs while Sektora is open. Every removal is logged in ~/Library/Logs/Sektora/cleanup.log.", comment: "Help for the weekly automatic removal of unused browser copies."))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     private var spaceWarning: String {
@@ -517,6 +577,8 @@ extension CleanCategoryID {
         switch self {
         case .userCaches:
             String(localized: "User Caches", comment: "Clean category for per-app caches.")
+        case .browserCodeSignClones:
+            String(localized: "Browser Code-Signing Copies", comment: "Clean category for copies Chromium browsers leave in the temporary folder.")
         case .xdgCaches:
             String(localized: "XDG Caches", comment: "Clean category for cache folders in ~/.cache.")
         case .browserCaches:
@@ -553,6 +615,7 @@ extension CleanCategoryID {
     var symbolName: String {
         switch self {
         case .userCaches, .xdgCaches: "internaldrive"
+        case .browserCodeSignClones: "square.on.square.dashed"
         case .browserCaches: "globe"
         case .systemLogs: "doc.text"
         case .xcodeDerivedData: "hammer"
@@ -587,5 +650,27 @@ private extension CacheCleanupExecutor.Result {
         case .failed:
             return String(localized: "Cleanup failed. Check that the tool is ready.")
         }
+    }
+}
+
+private extension CodeSignCloneBlock {
+    var message: String {
+        switch self {
+        case .inUse:
+            String(localized: "In use by a running browser", comment: "Why a browser copy cannot be deleted: a running process uses it.")
+        case .processListUnavailable:
+            String(localized: "Kept: running apps could not be checked", comment: "Why a browser copy cannot be deleted: the process list is unavailable.")
+        case .tooRecent:
+            String(localized: "Less than 24 hours old while the browser runs", comment: "Why a browser copy cannot be deleted: it is recent and its browser is running.")
+        }
+    }
+}
+
+private extension CodeSignClonePruneReport {
+    var message: String {
+        String(
+            format: String(localized: "Deleted %1$lld copies, skipped %2$lld. Free space gained: %3$@", comment: "Result of deleting browser copies: deleted count, skipped count and measured free space gained."),
+            removed.count, skipped.count + failed.count, RadixFormatters.size(freedBytes ?? removedBytes)
+        )
     }
 }

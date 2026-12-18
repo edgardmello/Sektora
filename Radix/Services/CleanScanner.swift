@@ -24,6 +24,7 @@ nonisolated enum CleanRisk: String, CaseIterable, Comparable, Sendable {
 
 nonisolated enum CleanCategoryID: String, CaseIterable, Sendable {
     case userCaches
+    case browserCodeSignClones
     case xdgCaches
     case browserCaches
     case systemLogs
@@ -42,7 +43,7 @@ nonisolated enum CleanCategoryID: String, CaseIterable, Sendable {
 
     nonisolated var risk: CleanRisk {
         switch self {
-        case .userCaches, .xdgCaches, .browserCaches, .systemLogs, .xcodeDerivedData, .packageCaches, .buildArtifacts:
+        case .userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs, .xcodeDerivedData, .packageCaches, .buildArtifacts:
             .safe
         case .oldDownloads, .duplicateDownloads, .largeOldFiles, .duplicateFiles, .dependencies, .trackedBuildOutput:
             .review
@@ -68,12 +69,18 @@ nonisolated struct CleanItem: Equatable, Identifiable, Sendable {
     /// Short technical label for the artifact kind (e.g. "Rust/Maven target").
     let detail: String?
     let cleanupCommand: CacheCleanup?
-    var canTrash: Bool { cleanupCommand == nil && category != .dockerData && category != .packageCaches }
+    /// For browser clones: why it cannot be removed now (nil = removable).
+    let codeSignBlock: CodeSignCloneBlock?
+    var canTrash: Bool {
+        cleanupCommand == nil && !deletesPermanently && category != .dockerData && category != .packageCaches
+    }
+    /// Regenerable copies removed permanently (the Trash would free nothing).
+    var deletesPermanently: Bool { category == .browserCodeSignClones }
 
     nonisolated init(
         url: URL, name: String, allocatedSize: Int64, modifiedAt: Date?,
         category: CleanCategoryID, projectRoot: URL? = nil, detail: String? = nil,
-        cleanupCommand: CacheCleanup? = nil
+        cleanupCommand: CacheCleanup? = nil, codeSignBlock: CodeSignCloneBlock? = nil
     ) {
         self.url = url
         self.name = name
@@ -83,6 +90,7 @@ nonisolated struct CleanItem: Equatable, Identifiable, Sendable {
         self.projectRoot = projectRoot
         self.detail = detail
         self.cleanupCommand = cleanupCommand
+        self.codeSignBlock = codeSignBlock
     }
 
     nonisolated var id: URL { url }
@@ -151,6 +159,7 @@ nonisolated enum CleanScanner {
         now: Date = Date(),
         devRoots: [URL] = [],
         processes: [SystemProcessInfo]? = nil,
+        codeSignCloneRoot: URL? = nil,
         progress: (@Sendable (Int) -> Void)? = nil
     ) async throws -> CleanScanResult {
         var examined = 0
@@ -180,6 +189,10 @@ nonisolated enum CleanScanner {
             }
         }
         results.append(CleanCategoryResult(id: .userCaches, items: sorted(userCacheItems)))
+
+        if let codeSignCloneRoot {
+            results.append(codeSignCloneCategory(root: codeSignCloneRoot, processes: processes, now: now))
+        }
 
         var xdgItems: [CleanItem] = []
         let xdgRoot = home.appendingPathComponent(".cache")
@@ -312,6 +325,20 @@ nonisolated enum CleanScanner {
     }
 
     // MARK: - Helpers
+
+    nonisolated static func codeSignCloneCategory(
+        root: URL, processes: [SystemProcessInfo]?, now: Date
+    ) -> CleanCategoryResult {
+        let live = processes ?? SystemProcessList.allProcesses()
+        let items = CodeSignCloneScanner.clones(in: root).filter { $0.allocatedSize > 0 }.map { clone in
+            CleanItem(
+                url: clone.url, name: clone.url.lastPathComponent, allocatedSize: clone.allocatedSize,
+                modifiedAt: clone.createdAt, category: .browserCodeSignClones, detail: clone.browserBundleID,
+                codeSignBlock: CodeSignCloneScanner.blockReason(for: clone, processes: live, now: now)
+            )
+        }
+        return CleanCategoryResult(id: .browserCodeSignClones, items: sorted(items))
+    }
 
     private struct FileRecord {
         let url: URL

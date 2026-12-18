@@ -50828,6 +50828,630 @@
           }
         }
       }
+    },
+    "Browser Code-Signing Copies": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code-Signatur-Kopien von Browsern"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browser Code-Signing Copies"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copias de firma de código de navegadores"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copies de signature de code des navigateurs"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copie di firma del codice dei browser"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブラウザのコード署名コピー"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копии браузеров для подписи кода"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览器代码签名副本"
+          }
+        }
+      }
+    },
+    "Chromium browsers copy themselves here at each launch or update and often never remove the copies. Unused copies are deleted permanently, because the Trash would not free the space.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chromium-Browser kopieren sich bei jedem Start oder Update hierher und entfernen die Kopien oft nie. Unbenutzte Kopien werden endgültig gelöscht, weil der Papierkorb den Platz nicht freigeben würde."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chromium browsers copy themselves here at each launch or update and often never remove the copies. Unused copies are deleted permanently, because the Trash would not free the space."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los navegadores Chromium se copian aquí en cada inicio o actualización y a menudo nunca eliminan las copias. Las copias sin usar se eliminan de forma permanente, porque la Papelera no liberaría el espacio."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les navigateurs Chromium se copient ici à chaque lancement ou mise à jour et ne suppriment souvent jamais ces copies. Les copies inutilisées sont supprimées définitivement, car la Corbeille ne libérerait pas l’espace."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I browser Chromium si copiano qui a ogni avvio o aggiornamento e spesso non rimuovono mai le copie. Le copie inutilizzate vengono eliminate definitivamente, perché il Cestino non libererebbe lo spazio."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chromium 系ブラウザは起動やアップデートのたびに自身をここへコピーし、多くの場合そのコピーを削除しません。未使用のコピーは完全に削除されます。ゴミ箱に入れても空き容量は増えないためです。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Браузеры на Chromium копируют себя сюда при каждом запуске или обновлении и часто не удаляют копии. Неиспользуемые копии удаляются навсегда, потому что Корзина не освободила бы место."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chromium 浏览器每次启动或更新时都会把自身复制到这里，且常常不会删除这些副本。未使用的副本将被永久删除，因为移到废纸篓并不会释放空间。"
+          }
+        }
+      }
+    },
+    "Delete %lld unused copies (%@)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld unbenutzte Kopien löschen (%@)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete %lld unused copies (%@)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminar %lld copias sin usar (%@)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer %lld copies inutilisées (%@)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elimina %lld copie inutilizzate (%@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未使用のコピー %lld 件を削除（%@）"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить неиспользуемые копии: %lld (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除 %lld 个未使用的副本（%@）"
+          }
+        }
+      }
+    },
+    "Delete %lld browser copies permanently?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Browser-Kopien endgültig löschen?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete %lld browser copies permanently?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Eliminar %lld copias de navegador de forma permanente?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer définitivement %lld copies de navigateur ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminare definitivamente %lld copie del browser?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブラウザのコピー %lld 件を完全に削除しますか？"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить копии браузера навсегда (%lld)?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要永久删除 %lld 个浏览器副本吗？"
+          }
+        }
+      }
+    },
+    "Delete permanently": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endgültig löschen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete permanently"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminar permanentemente"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer définitivement"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elimina definitivamente"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全に削除"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить навсегда"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "永久删除"
+          }
+        }
+      }
+    },
+    "%@ will be deleted permanently. Each copy is checked again right before removal, and copies a running browser uses are skipped.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ werden endgültig gelöscht. Jede Kopie wird unmittelbar vor dem Entfernen erneut geprüft; Kopien, die ein laufender Browser nutzt, werden übersprungen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ will be deleted permanently. Each copy is checked again right before removal, and copies a running browser uses are skipped."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se eliminarán %@ de forma permanente. Cada copia se vuelve a comprobar justo antes de eliminarla y se omiten las que usa un navegador en ejecución."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ seront supprimés définitivement. Chaque copie est revérifiée juste avant la suppression, et celles qu’utilise un navigateur ouvert sont ignorées."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ verranno eliminati definitivamente. Ogni copia viene ricontrollata subito prima della rimozione e quelle usate da un browser in esecuzione vengono saltate."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ が完全に削除されます。各コピーは削除の直前に再確認され、実行中のブラウザが使用しているコピーはスキップされます。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ будут удалены навсегда. Каждая копия повторно проверяется прямо перед удалением, а копии, которые использует запущенный браузер, пропускаются."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 将被永久删除。每个副本在删除前都会重新检查，正在运行的浏览器所使用的副本会被跳过。"
+          }
+        }
+      }
+    },
+    "Delete unused copies older than 24 hours every week": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jede Woche unbenutzte Kopien löschen, die älter als 24 Stunden sind"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete unused copies older than 24 hours every week"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminar cada semana las copias sin usar de más de 24 horas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer chaque semaine les copies inutilisées de plus de 24 heures"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elimina ogni settimana le copie inutilizzate più vecchie di 24 ore"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24 時間以上経過した未使用のコピーを毎週削除"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Каждую неделю удалять неиспользуемые копии старше 24 часов"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周删除超过 24 小时的未使用副本"
+          }
+        }
+      }
+    },
+    "Runs while Sektora is open. Every removal is logged in ~/Library/Logs/Sektora/cleanup.log.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Läuft, solange Sektora geöffnet ist. Jede Entfernung wird in ~/Library/Logs/Sektora/cleanup.log protokolliert."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Runs while Sektora is open. Every removal is logged in ~/Library/Logs/Sektora/cleanup.log."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se ejecuta mientras Sektora está abierto. Cada eliminación se registra en ~/Library/Logs/Sektora/cleanup.log."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "S’exécute tant que Sektora est ouvert. Chaque suppression est consignée dans ~/Library/Logs/Sektora/cleanup.log."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viene eseguito mentre Sektora è aperto. Ogni rimozione viene registrata in ~/Library/Logs/Sektora/cleanup.log."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sektora が開いている間に実行されます。すべての削除は ~/Library/Logs/Sektora/cleanup.log に記録されます。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выполняется, пока Sektora открыта. Каждое удаление записывается в ~/Library/Logs/Sektora/cleanup.log."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Sektora 打开时运行。每次删除都会记录在 ~/Library/Logs/Sektora/cleanup.log 中。"
+          }
+        }
+      }
+    },
+    "In use by a running browser": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird von einem laufenden Browser verwendet"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In use by a running browser"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En uso por un navegador en ejecución"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utilisée par un navigateur ouvert"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In uso da un browser in esecuzione"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実行中のブラウザが使用中"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется запущенным браузером"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正被运行中的浏览器使用"
+          }
+        }
+      }
+    },
+    "Kept: running apps could not be checked": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Behalten: Laufende Apps konnten nicht geprüft werden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kept: running apps could not be checked"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conservada: no se pudieron comprobar las apps en ejecución"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conservée : impossible de vérifier les apps ouvertes"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conservata: impossibile controllare le app in esecuzione"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持：実行中のアプリを確認できませんでした"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранено: не удалось проверить запущенные приложения"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保留：无法检查正在运行的应用"
+          }
+        }
+      }
+    },
+    "Less than 24 hours old while the browser runs": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jünger als 24 Stunden, während der Browser läuft"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Less than 24 hours old while the browser runs"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiene menos de 24 horas y el navegador está abierto"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moins de 24 heures alors que le navigateur est ouvert"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meno di 24 ore mentre il browser è in esecuzione"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブラウザ実行中で作成から 24 時間未満"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Меньше 24 часов, а браузер запущен"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建不足 24 小时且浏览器正在运行"
+          }
+        }
+      }
+    },
+    "Deleted %1$lld copies, skipped %2$lld. Free space gained: %3$@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld Kopien gelöscht, %2$lld übersprungen. Freigegebener Speicherplatz: %3$@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted %1$lld copies, skipped %2$lld. Free space gained: %3$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se eliminaron %1$lld copias y se omitieron %2$lld. Espacio liberado: %3$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld copies supprimées, %2$lld ignorées. Espace libéré : %3$@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminate %1$lld copie, saltate %2$lld. Spazio liberato: %3$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 件のコピーを削除、%2$lld 件をスキップしました。増えた空き容量：%3$@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалено копий: %1$lld, пропущено: %2$lld. Освобождено: %3$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已删除 %1$lld 个副本，跳过 %2$lld 个。释放空间：%3$@"
+          }
+        }
+      }
     }
   }
 }

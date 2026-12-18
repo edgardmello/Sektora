@@ -158,10 +158,34 @@ nonisolated enum AIToolCatalog {
             id: "gemini",
             name: "Gemini CLI",
             symbolName: "sparkle",
-            processNames: ["gemini"],
-            pathFragments: ["/@google/gemini-cli/"],
+            processNames: ["gemini", "antigravity"],
+            pathFragments: ["/@google/gemini-cli/", "/.gemini/antigravity-cli/"],
             locations: [
-                .init(path: ".gemini", category: .appData)
+                .init(path: ".gemini", category: .appData),
+                .init(path: ".gemini/antigravity-cli/cache", category: .caches)
+            ]
+        ),
+        AIToolDefinition(
+            id: "hermes",
+            name: "Hermes Agent",
+            symbolName: "figure.run",
+            processNames: ["hermes"],
+            pathFragments: ["/hermes agent.app/", "/.hermes/"],
+            locations: [
+                .init(path: ".hermes", category: .appData),
+                .init(path: ".hermes/cache", category: .caches)
+            ]
+        ),
+        AIToolDefinition(
+            id: "handy",
+            name: "Handy",
+            symbolName: "waveform",
+            processNames: ["handy"],
+            pathFragments: ["/handy.app/"],
+            locations: [
+                .init(path: "Library/Application Support/com.pais.handy", category: .appData),
+                .init(path: "Library/Application Support/com.pais.handy/models", category: .models),
+                .init(path: "Library/Application Support/com.pais.handy/cohere-mlx", category: .models)
             ]
         ),
         AIToolDefinition(

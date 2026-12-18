@@ -30,7 +30,7 @@ struct CleanScannerTests {
 
     @Test
     func mapsEveryCategoryToItsRiskGroup() {
-        let safe: [CleanCategoryID] = [.userCaches, .xdgCaches, .browserCaches, .systemLogs, .xcodeDerivedData, .packageCaches, .buildArtifacts]
+        let safe: [CleanCategoryID] = [.userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs, .xcodeDerivedData, .packageCaches, .buildArtifacts]
         let review: [CleanCategoryID] = [.oldDownloads, .duplicateDownloads, .largeOldFiles, .duplicateFiles, .dependencies, .trackedBuildOutput]
         let care: [CleanCategoryID] = [.iosBackups, .xcodeArchives, .dockerData]
         for id in safe { #expect(id.risk == .safe) }
@@ -51,7 +51,7 @@ struct CleanScannerTests {
         try write(16_384, to: home.appendingPathComponent("Library/Developer/Xcode/DerivedData/Proj-abc/Build/obj.o"))
 
         let results = try await CleanScanner.scan(home: home).categories
-        #expect(results.count == CleanCategoryID.allCases.filter { !$0.isBuildCategory }.count)
+        #expect(results.count == CleanCategoryID.allCases.filter { !$0.isBuildCategory && $0 != .browserCodeSignClones }.count)
 
         let userCaches = result(results, .userCaches)
         #expect(userCaches.items.map(\.name) == ["com.example.app"])
@@ -259,7 +259,7 @@ struct CleanScannerTests {
         model.apply(scan)
         let items = result(scan.categories, .packageCaches).items
         #expect(items.compactMap(\.cleanupCommand?.display).sorted() == [
-            "brew cleanup --prune=all", "npm cache clean --force", "npm cache npx rm --force", "uv cache prune"
+            "brew cleanup --prune=all", "npm cache clean --force", "npm cache npx rm --force", "uv cache clean"
         ])
         #expect(model.availableCommands == [.npm, .npx, .uv])
         model.selectAll(in: .packageCaches)
@@ -286,7 +286,7 @@ struct CleanScannerTests {
             freeBytes: { _ in ran.withLock { $0 ? 200 : 100 } },
             run: { executable, arguments, env in
                 #expect(executable.path == "/fake/uv")
-                #expect(arguments == ["cache", "prune"])
+                #expect(arguments == ["cache", "clean"])
                 #expect(env["UV_CACHE_DIR"] == url.path)
                 ran.withLock { $0 = true }
                 return 0
@@ -335,7 +335,7 @@ struct CleanScannerTests {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let results = try await CleanScanner.scan(home: home).categories
-        #expect(results.count == CleanCategoryID.allCases.filter { !$0.isBuildCategory }.count)
+        #expect(results.count == CleanCategoryID.allCases.filter { !$0.isBuildCategory && $0 != .browserCodeSignClones }.count)
         #expect(results.allSatisfy { $0.items.isEmpty && $0.totalSize == 0 })
     }
 
