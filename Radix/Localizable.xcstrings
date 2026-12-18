@@ -522,54 +522,55 @@
         }
       }
     },
-    "APFS clones and shared storage can reduce the space freed below the listed size.": {
+    "“Frees” accounts for APFS clones and hard links. Local Time Machine snapshots can keep deleted data on disk for a while.": {
+      "comment": "Explains how the estimated space freed is measured and why free space can lag behind.",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Durch APFS-Klone und gemeinsam genutzten Speicher kann weniger Platz als angegeben frei werden."
+            "value": "„Gibt frei“ berücksichtigt APFS-Klone und harte Links. Lokale Time Machine-Schnappschüsse können gelöschte Daten noch eine Weile auf dem Volume behalten."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "APFS clones and shared storage can reduce the space freed below the listed size."
+            "value": "“Frees” accounts for APFS clones and hard links. Local Time Machine snapshots can keep deleted data on disk for a while."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Los clones APFS y el almacenamiento compartido pueden hacer que se libere menos espacio del indicado."
+            "value": "«Libera» tiene en cuenta los clones APFS y los enlaces duros. Las instantáneas locales de Time Machine pueden mantener los datos eliminados en el disco durante un tiempo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Les clones APFS et le stockage partagé peuvent réduire l’espace libéré par rapport à la taille indiquée."
+            "value": "« Libère » tient compte des clones APFS et des liens physiques. Les instantanés locaux Time Machine peuvent conserver un temps les données supprimées sur le disque."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Con i cloni APFS e lo spazio condiviso, lo spazio liberato può essere inferiore a quello indicato."
+            "value": "“Libera” tiene conto dei cloni APFS e degli hard link. Le istantanee locali di Time Machine possono mantenere per un po’ i dati eliminati sul disco."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "APFS クローンや共有領域により、解放される容量が表示サイズを下回ることがあります。"
+            "value": "「解放」は APFS クローンとハードリンクを考慮しています。ローカルの Time Machine スナップショットにより、削除したデータがしばらくディスクに残ることがあります。"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Из-за клонов APFS и общего хранилища может освободиться меньше места, чем указано."
+            "value": "«Освободит» учитывает клоны APFS и жёсткие ссылки. Локальные снимки Time Machine могут какое-то время хранить удалённые данные на диске."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "由于 APFS 克隆和共享存储，实际释放的空间可能小于所示大小。"
+            "value": "“释放”已考虑 APFS 克隆和硬链接。本地 Time Machine 快照可能会让已删除的数据在磁盘上保留一段时间。"
           }
         }
       }
@@ -37434,6 +37435,112 @@
         }
       }
     },
+    "~%1$@ freed of %2$@ listed · scanned %3$@": {
+      "comment": "Clean summary: estimated space freed, listed size and relative scan time.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~%1$@ frei von %2$@ gelistet · gescannt %3$@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~%1$@ freed of %2$@ listed · scanned %3$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~%1$@ liberados de %2$@ listados · analizado %3$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~%1$@ libérés sur %2$@ listés · analysé %3$@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~%1$@ liberati su %2$@ elencati · analizzato %3$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示 %2$@ のうち ~%1$@ を解放 · スキャン済み %3$@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~%1$@ освободится из %2$@ в списке · проверено %3$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "列出 %2$@，可释放 ~%1$@ · 已扫描 %3$@"
+          }
+        }
+      }
+    },
+    "~%1$@ freed of %2$@ listed": {
+      "comment": "Clean summary without a scan time: estimated space freed and listed size.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~%1$@ frei von %2$@ gelistet"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~%1$@ freed of %2$@ listed"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~%1$@ liberados de %2$@ listados"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~%1$@ libérés sur %2$@ listés"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~%1$@ liberati su %2$@ elencati"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示 %2$@ のうち ~%1$@ を解放"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~%1$@ освободится из %2$@ в списке"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "列出 %2$@，可释放 ~%1$@"
+          }
+        }
+      }
+    },
     "%@ models · %@ cache": {
       "localizations": {
         "de": {
@@ -38487,6 +38594,112 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "%1$@ · frees ~%2$@": {
+      "comment": "Listed size and estimated space freed.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · gibt ~%2$@ frei"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · frees ~%2$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · libera ~%2$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · libère ~%2$@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · libera ~%2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · ~%2$@ を解放"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · освободит ~%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · 可释放 ~%2$@"
+          }
+        }
+      }
+    },
+    "frees ~%@": {
+      "comment": "Clean item caption: estimated space freed by removing the item.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "gibt ~%@ frei"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "frees ~%@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "libera ~%@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "libère ~%@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "libera ~%@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~%@ を解放"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "освободит ~%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可释放 ~%@"
           }
         }
       }
@@ -51089,54 +51302,55 @@
         }
       }
     },
-    "%@ will be deleted permanently. Each copy is checked again right before removal, and copies a running browser uses are skipped.": {
+    "Frees about %@. Each copy is checked again right before removal, and copies a running browser uses are skipped.": {
+      "comment": "Confirmation message for permanently deleting unused browser copies: estimated space freed.",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ werden endgültig gelöscht. Jede Kopie wird unmittelbar vor dem Entfernen erneut geprüft; Kopien, die ein laufender Browser nutzt, werden übersprungen."
+            "value": "Gibt etwa %@ frei. Jede Kopie wird unmittelbar vor dem Entfernen erneut geprüft; Kopien, die ein laufender Browser nutzt, werden übersprungen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ will be deleted permanently. Each copy is checked again right before removal, and copies a running browser uses are skipped."
+            "value": "Frees about %@. Each copy is checked again right before removal, and copies a running browser uses are skipped."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Se eliminarán %@ de forma permanente. Cada copia se vuelve a comprobar justo antes de eliminarla y se omiten las que usa un navegador en ejecución."
+            "value": "Libera unos %@. Cada copia se vuelve a comprobar justo antes de eliminarla y se omiten las que usa un navegador en ejecución."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ seront supprimés définitivement. Chaque copie est revérifiée juste avant la suppression, et celles qu’utilise un navigateur ouvert sont ignorées."
+            "value": "Libère environ %@. Chaque copie est revérifiée juste avant la suppression, et celles qu’utilise un navigateur ouvert sont ignorées."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ verranno eliminati definitivamente. Ogni copia viene ricontrollata subito prima della rimozione e quelle usate da un browser in esecuzione vengono saltate."
+            "value": "Libera circa %@. Ogni copia viene ricontrollata subito prima della rimozione e quelle usate da un browser in esecuzione vengono saltate."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ が完全に削除されます。各コピーは削除の直前に再確認され、実行中のブラウザが使用しているコピーはスキップされます。"
+            "value": "約 %@ を解放します。各コピーは削除の直前に再確認され、実行中のブラウザが使用しているコピーはスキップされます。"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ будут удалены навсегда. Каждая копия повторно проверяется прямо перед удалением, а копии, которые использует запущенный браузер, пропускаются."
+            "value": "Освободит около %@. Каждая копия повторно проверяется прямо перед удалением, а копии, которые использует запущенный браузер, пропускаются."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 将被永久删除。每个副本在删除前都会重新检查，正在运行的浏览器所使用的副本会被跳过。"
+            "value": "可释放约 %@。每个副本在删除前都会重新检查，正在运行的浏览器所使用的副本会被跳过。"
           }
         }
       }

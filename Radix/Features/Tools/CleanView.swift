@@ -68,8 +68,8 @@ struct CleanView: View {
         } message: {
             Text(
                 String(
-                    format: String(localized: "%@ will be deleted permanently. Each copy is checked again right before removal, and copies a running browser uses are skipped.", comment: "Confirmation message for permanently deleting unused browser copies."),
-                    RadixFormatters.size(model.removableClones.reduce(0) { $0 + $1.allocatedSize })
+                    format: String(localized: "Frees about %@. Each copy is checked again right before removal, and copies a running browser uses are skipped.", comment: "Confirmation message for permanently deleting unused browser copies: estimated space freed."),
+                    RadixFormatters.size(model.removableClonesFreedSize)
                 )
             )
         }
@@ -128,6 +128,19 @@ struct CleanView: View {
             return String(localized: "Scanning cleanable data…", comment: "Progress subtitle while scanning clean categories.")
         }
         let total = RadixFormatters.size(model.totalCleanableSize)
+        if CleanReclaimIndex.isMeaningfullyLower(freed: model.estimatedCleanableSize, listed: model.totalCleanableSize) {
+            let freed = RadixFormatters.size(model.estimatedCleanableSize)
+            if let scannedAt = model.scannedAt {
+                return String(
+                    format: String(localized: "~%1$@ freed of %2$@ listed · scanned %3$@", comment: "Clean summary: estimated space freed, listed size and relative scan time."),
+                    freed, total, RadixFormatters.date(scannedAt)
+                )
+            }
+            return String(
+                format: String(localized: "~%1$@ freed of %2$@ listed", comment: "Clean summary without a scan time: estimated space freed and listed size."),
+                freed, total
+            )
+        }
         if let scannedAt = model.scannedAt {
             return String(
                 format: String(localized: "%@ cleanable · scanned %@", comment: "Clean summary: total size and relative scan time."),
@@ -259,7 +272,9 @@ struct CleanView: View {
                     Text(
                         String(
                             format: String(localized: "%lld items · %@", comment: "Clean category summary: item count and total size."),
-                            category.items.count, RadixFormatters.size(category.totalSize)
+                            category.items.count, category.id == .dockerData
+                                ? RadixFormatters.size(category.totalSize)
+                                : sizeLabel(listed: category.totalSize, freed: model.estimatedSize(for: category.id))
                         )
                     )
                     .font(.callout.monospacedDigit())
@@ -444,12 +459,41 @@ struct CleanView: View {
             } else if !item.canTrash {
                 Text(String(localized: "Size only")).font(.caption).foregroundStyle(.secondary)
             }
-            Text(RadixFormatters.size(item.allocatedSize))
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
+            itemSize(item)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+    }
+
+    private func itemSize(_ item: CleanItem) -> some View {
+        let freed = model.freedSize(for: [item])
+        return VStack(alignment: .trailing, spacing: 0) {
+            Text(RadixFormatters.size(item.allocatedSize))
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+            if item.category != .dockerData,
+               CleanReclaimIndex.isMeaningfullyLower(freed: freed, listed: item.allocatedSize) {
+                Text(
+                    String(
+                        format: String(localized: "frees ~%@", comment: "Clean item caption: estimated space freed by removing the item."),
+                        RadixFormatters.size(freed)
+                    )
+                )
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// The listed size, followed by the estimated space freed when that is meaningfully lower.
+    private func sizeLabel(listed: Int64, freed: Int64) -> String {
+        guard CleanReclaimIndex.isMeaningfullyLower(freed: freed, listed: listed) else {
+            return RadixFormatters.size(listed)
+        }
+        return String(
+            format: String(localized: "%1$@ · frees ~%2$@", comment: "Listed size and estimated space freed."),
+            RadixFormatters.size(listed), RadixFormatters.size(freed)
+        )
     }
 
     private var cloneControls: some View {
@@ -463,7 +507,7 @@ struct CleanView: View {
             HStack(spacing: 10) {
                 Button(String(
                     format: String(localized: "Delete %lld unused copies (%@)", comment: "Button to permanently delete unused browser copies: count and total size."),
-                    removable.count, RadixFormatters.size(removable.reduce(0) { $0 + $1.allocatedSize })
+                    removable.count, sizeLabel(listed: removable.reduce(0) { $0 + $1.allocatedSize }, freed: model.removableClonesFreedSize)
                 )) {
                     isConfirmingCloneDeletion = true
                 }
@@ -480,7 +524,7 @@ struct CleanView: View {
     }
 
     private var spaceWarning: String {
-        String(localized: "APFS clones and shared storage can reduce the space freed below the listed size.")
+        String(localized: "“Frees” accounts for APFS clones and hard links. Local Time Machine snapshots can keep deleted data on disk for a while.", comment: "Explains how the estimated space freed is measured and why free space can lag behind.")
     }
 
     private var footer: some View {
@@ -489,7 +533,7 @@ struct CleanView: View {
                 Text(
                     String(
                         format: String(localized: "%lld selected · %@", comment: "Selection summary: count and total size."),
-                        model.selectedItems.count, RadixFormatters.size(model.selectedSize)
+                        model.selectedItems.count, sizeLabel(listed: model.selectedSize, freed: model.selectedFreedSize)
                     )
                 )
                 .font(.callout.monospacedDigit())
