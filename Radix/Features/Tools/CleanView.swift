@@ -69,7 +69,7 @@ struct CleanView: View {
             Text(
                 String(
                     format: String(localized: "Frees about %@. Each copy is checked again right before removal, and copies a running browser uses are skipped.", comment: "Confirmation message for permanently deleting unused browser copies: estimated space freed."),
-                    RadixFormatters.size(model.removableClonesFreedSize)
+                    RadixFormatters.size(model.removableClonesFreedSize ?? model.removableClones.reduce(0) { $0 + $1.allocatedSize })
                 )
             )
         }
@@ -107,6 +107,9 @@ struct CleanView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            if model.isScanning && !showsScanningPlaceholder {
+                ProgressView().controlSize(.small)
+            }
             Button {
                 model.refresh()
             } label: {
@@ -123,8 +126,13 @@ struct CleanView: View {
         .padding(.vertical, 10)
     }
 
+    /// Until a scan lists something, a placeholder replaces the categories.
+    private var showsScanningPlaceholder: Bool {
+        model.isScanning && model.categories.allSatisfy { $0.items.isEmpty }
+    }
+
     private var subtitle: String {
-        if model.isScanning && model.categories.isEmpty {
+        if model.isScanning && model.scannedAt == nil {
             return String(localized: "Scanning cleanable data…", comment: "Progress subtitle while scanning clean categories.")
         }
         let total = RadixFormatters.size(model.totalCleanableSize)
@@ -155,7 +163,7 @@ struct CleanView: View {
 
     @ViewBuilder
     private var content: some View {
-        if model.isScanning && model.categories.isEmpty {
+        if showsScanningPlaceholder {
             VStack(spacing: 12) {
                 ProgressView()
                 Text(String(localized: "Scanning cleanable data…", comment: "Progress subtitle while scanning clean categories."))

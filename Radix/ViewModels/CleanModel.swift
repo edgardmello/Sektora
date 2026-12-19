@@ -37,6 +37,7 @@ final class CleanModel: ObservableObject {
     private let codeSignCloneRoot: URL?
     private let activityLog: CleanupActivityLog
     private let defaults: UserDefaults
+    private let scan: Scan
     let devRootsStore: CleanDevRootsStore
     private var cleanupTask: Task<CacheCleanupExecutor.Result, Never>?
     private var scanTask: Task<Void, Never>?
@@ -46,13 +47,24 @@ final class CleanModel: ObservableObject {
     private static let lastAutoDeleteKey = "clean.lastAutoDeleteCodeSignClones"
     private static let scheduleCheckInterval: Duration = .seconds(3600)
 
+    typealias Scan = @Sendable (
+        _ devRoots: [URL], _ codeSignCloneRoot: URL?,
+        _ progress: @escaping @Sendable (Int) -> Void,
+        _ onCategory: (@Sendable (CleanCategoryResult) -> Void)?
+    ) async throws -> CleanScanResult
+
     init(
         devRootsStore: CleanDevRootsStore = CleanDevRootsStore(),
         executor: CacheCleanupExecutor = .init(),
         cloneRemover: CodeSignCloneRemover = .init(),
         codeSignCloneRoot: URL? = CodeSignCloneScanner.userRoot(),
         activityLog: CleanupActivityLog = .standard,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        scan: @escaping Scan = { devRoots, cloneRoot, progress, onCategory in
+            try await CleanScanner.scan(
+                devRoots: devRoots, codeSignCloneRoot: cloneRoot, progress: progress, onCategory: onCategory
+            )
+        }
     ) {
         self.executor = executor
         self.devRootsStore = devRootsStore
@@ -60,6 +72,7 @@ final class CleanModel: ObservableObject {
         self.codeSignCloneRoot = codeSignCloneRoot
         self.activityLog = activityLog
         self.defaults = defaults
+        self.scan = scan
         self.autoDeletesClones = defaults.bool(forKey: Self.autoDeleteKey)
     }
 
@@ -90,14 +103,18 @@ final class CleanModel: ObservableObject {
         reclaim.reclaimableBytes(for: items.lazy.filter { Self.hasEstimate($0.category) }.map(\.url))
     }
 
+    /// Estimates need every item's measurement, so the categories a first scan shows
+    /// before it completes have none.
+    private var hasEstimates: Bool { scannedAt != nil }
+
     /// Estimated space freed by the whole category, or nil when it has no estimate.
     func estimatedSize(for category: CleanCategoryID) -> Int64? {
-        Self.hasEstimate(category) ? categoryEstimates[category] ?? 0 : nil
+        hasEstimates && Self.hasEstimate(category) ? categoryEstimates[category] ?? 0 : nil
     }
 
     /// Estimated space freed by `item` alone, or nil when it has no estimate.
     func estimatedSize(for item: CleanItem) -> Int64? {
-        Self.hasEstimate(item.category) ? freedSize(for: [item]) : nil
+        hasEstimates && Self.hasEstimate(item.category) ? freedSize(for: [item]) : nil
     }
 
     private func updateEstimates() {
@@ -121,8 +138,8 @@ final class CleanModel: ObservableObject {
         selectedItems.reduce(0) { $0 + $1.allocatedSize }
     }
 
-    var selectedFreedSize: Int64 {
-        freedSize(for: selectedItems)
+    var selectedFreedSize: Int64? {
+        hasEstimates ? freedSize(for: selectedItems) : nil
     }
 
     /// Browser clones that are not in use and old enough to remove now.
@@ -130,8 +147,8 @@ final class CleanModel: ObservableObject {
         categories.first { $0.id == .browserCodeSignClones }?.items.filter { $0.codeSignBlock == nil } ?? []
     }
 
-    var removableClonesFreedSize: Int64 {
-        freedSize(for: removableClones)
+    var removableClonesFreedSize: Int64? {
+        hasEstimates ? freedSize(for: removableClones) : nil
     }
 
     /// Permanently removes the listed removable clones after the user confirmed.
@@ -208,25 +225,43 @@ final class CleanModel: ObservableObject {
     }
 
     /// Runs a full clean scan. Replaces any in-flight scan; keeps previous
-    /// results visible meanwhile.
+    /// results visible meanwhile. Without previous results, shows each category
+    /// as soon as it is final.
     func refresh() {
         guard runningCommand == nil, !isDeletingClones else { return }
         scanTask?.cancel()
         isScanning = true
         let devRoots = devRootsStore.load()
         let cloneRoot = codeSignCloneRoot
-        scanTask = Task { [weak self] in
+        let showsPartialResults = !hasEstimates
+        scanTask = Task { [weak self, scan] in
             let model = self
-            let result = try? await CleanScanner.scan(devRoots: devRoots, codeSignCloneRoot: cloneRoot) { count in
+            let progress: @Sendable (Int) -> Void = { count in
                 Task { @MainActor in
                     model?.examinedItemCount = count
                 }
             }
+            let onCategory: @Sendable (CleanCategoryResult) -> Void = { category in
+                Task { @MainActor in
+                    model?.showPartial(category)
+                }
+            }
+            let result = try? await scan(devRoots, cloneRoot, progress, showsPartialResults ? onCategory : nil)
             guard let self, !Task.isCancelled else { return }
             if let result {
                 apply(result)
             }
             self.isScanning = false
+        }
+    }
+
+    /// Adds one category of an incomplete first scan, in the final order. Ignored
+    /// once a complete result is applied.
+    private func showPartial(_ category: CleanCategoryResult) {
+        guard isScanning, !hasEstimates else { return }
+        let order = CleanScanner.categoryOrder
+        categories = (categories.filter { $0.id != category.id } + [category]).sorted {
+            (order.firstIndex(of: $0.id) ?? order.count) < (order.firstIndex(of: $1.id) ?? order.count)
         }
     }
 

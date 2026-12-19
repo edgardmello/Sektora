@@ -89,4 +89,9 @@ nonisolated struct CleanScanExclusions: Sendable {
         names.contains(directory.lastPathComponent.lowercased()) &&
             paths.contains(directory.standardizedFileURL.path.lowercased())
     }
+
+    /// `contains(_:)` for a walker's subdirectory; builds a URL only when the name matches.
+    func contains(directoryPath parent: String, name: String) -> Bool {
+        names.contains(name.lowercased()) && contains(URL(fileURLWithPath: parent).appendingPathComponent(name))
+    }
 }
