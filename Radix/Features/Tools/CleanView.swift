@@ -119,7 +119,7 @@ struct CleanView: View {
             } label: {
                 Label(String(localized: "Scan again", comment: "Button to rescan for large files."), systemImage: "arrow.clockwise")
             }
-            .disabled(model.isScanning || model.runningCommand != nil || model.isDeletingClones)
+            .disabled(model.isScanning || model.runningCommand != nil || model.isDeletingClones || isMovingToTrash)
 
             Button(action: close) {
                 Image(systemName: "xmark")
@@ -138,7 +138,7 @@ struct CleanView: View {
     private var subtitle: String? {
         if let scannedAt = model.scannedAt {
             return String(
-                format: String(localized: "Scanned %@", comment: "Label showing when a scan was completed."),
+                format: String(localized: "Scanned %@", comment: "Relative time of the last scan or measurement."),
                 RadixFormatters.date(scannedAt)
             )
         }
@@ -244,7 +244,7 @@ struct CleanView: View {
                     Text(String(localized: "Biggest gains here", comment: "Clean low-space banner: heading above the items that free the most space on the low disk."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    ForEach(alert.gains, id: \.self) { gain in
+                    ForEach(alert.gains, id: \.url) { gain in
                         Text(verbatim: "\(gain.name) · ~\(RadixFormatters.size(gain.freedBytes))")
                             .font(.callout.monospacedDigit())
                             .lineLimit(1)

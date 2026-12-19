@@ -166,7 +166,8 @@ nonisolated enum CleanScanner {
 
     /// Library and home caches, Downloads and the developer roots are scanned
     /// concurrently; large old files and extended duplicates follow Downloads and the
-    /// developer roots. `onCategory` receives each category as soon as it is final.
+    /// developer roots. `onCategory` receives each category as soon as it is final;
+    /// it is called concurrently from several groups, on different threads.
     @concurrent
     nonisolated static func scan(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -188,7 +189,8 @@ nonisolated enum CleanScanner {
 
         async let library = libraryCategories(
             home: home, now: now, processes: processes, codeSignCloneRoot: codeSignCloneRoot,
-            scanXDG: scanXDG, packagePaths: packagePaths, tick: counter.tick(), onCategory: onCategory
+            scanXDG: scanXDG, packagePaths: packagePaths, vmRoots: (vms, orbData), tick: counter.tick(),
+            onCategory: onCategory
         )
         async let downloads = downloadCategories(home: home, now: now, tick: counter.tick(), onCategory: onCategory)
         async let builds = buildCategories(
@@ -280,7 +282,7 @@ nonisolated enum CleanScanner {
 
     private nonisolated static func libraryCategories(
         home: URL, now: Date, processes: [SystemProcessInfo]?, codeSignCloneRoot: URL?,
-        scanXDG: Bool, packagePaths: [String], tick: () throws -> Void,
+        scanXDG: Bool, packagePaths: [String], vmRoots: (docker: URL, orbStack: URL), tick: () throws -> Void,
         onCategory: (@Sendable (CleanCategoryResult) -> Void)?
     ) throws -> ScanGroup {
         var group = ScanGroup(onCategory: onCategory)
@@ -374,7 +376,7 @@ nonisolated enum CleanScanner {
         }
         group.add(CleanCategoryResult(id: .xcodeArchives, items: sorted(archiveItems)))
 
-        let (vms, orbData) = CleanScanExclusions.vmRoots(home: home)
+        let (vms, orbData) = vmRoots
         var dockerItems = try immediateChildren(of: vms).compactMap {
             try makeItem($0, category: .dockerData, command: .docker, tick: tick, record: record)
         }
@@ -515,7 +517,7 @@ nonisolated enum CleanScanner {
 
     private nonisolated static func allocatedFileSize(_ url: URL) -> Int64 {
         let values = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey])
-        return Int64(values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? 0)
+        return values?.allocatedFileSize ?? 0
     }
 
     private nonisolated static func directoryCategory(

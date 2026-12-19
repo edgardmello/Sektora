@@ -18,8 +18,6 @@ final class CleanModel: ObservableObject {
     @Published private(set) var visibleRowLimit = rowPageSize
     static let rowPageSize = 200
     @Published private(set) var runningBuildTools: [String] = []
-    /// Estimated space freed by cleaning every cleanable item, refreshed with `categories`.
-    private(set) var estimatedCleanableSize: Int64 = 0
     private var reclaim = CleanReclaimIndex.empty
     private var categoryEstimates: [CleanCategoryID: Int64] = [:]
     /// Free space now and after cleaning, per disk holding cleanable items. Empty
@@ -49,6 +47,8 @@ final class CleanModel: ObservableObject {
     let devRootsStore: CleanDevRootsStore
     private var cleanupTask: Task<CacheCleanupExecutor.Result, Never>?
     private var scanTask: Task<Void, Never>?
+    /// Identifies the current scan, so partials from a replaced scan are dropped.
+    private var scanGeneration = 0
     private var scheduleTask: Task<Void, Never>?
 
     private static let autoDeleteKey = "clean.autoDeleteCodeSignClones"
@@ -130,7 +130,6 @@ final class CleanModel: ObservableObject {
     /// Also re-reads free space, so call it whenever the listed items or the disks change.
     private func updateEstimates() {
         let cleanable = categories.flatMap(\.items).filter(isCleanable)
-        estimatedCleanableSize = freedSize(for: cleanable)
         categoryEstimates = Dictionary(categories.map { ($0.id, freedSize(for: $0.items)) }) { first, _ in first }
         guard hasEstimates else {
             diskSummaries = []
@@ -253,6 +252,8 @@ final class CleanModel: ObservableObject {
     func refresh() {
         guard runningCommand == nil, !isDeletingClones else { return }
         scanTask?.cancel()
+        scanGeneration += 1
+        let generation = scanGeneration
         isScanning = true
         let devRoots = devRootsStore.load()
         let cloneRoot = codeSignCloneRoot
@@ -266,7 +267,7 @@ final class CleanModel: ObservableObject {
             }
             let onCategory: @Sendable (CleanCategoryResult) -> Void = { category in
                 Task { @MainActor in
-                    model?.showPartial(category)
+                    model?.showPartial(category, generation: generation)
                 }
             }
             let result = try? await scan(devRoots, cloneRoot, progress, showsPartialResults ? onCategory : nil)
@@ -279,9 +280,9 @@ final class CleanModel: ObservableObject {
     }
 
     /// Adds one category of an incomplete first scan, in the final order. Ignored
-    /// once a complete result is applied.
-    private func showPartial(_ category: CleanCategoryResult) {
-        guard isScanning, !hasEstimates else { return }
+    /// once a complete result is applied, or when a newer scan replaced its scan.
+    private func showPartial(_ category: CleanCategoryResult, generation: Int) {
+        guard generation == scanGeneration, isScanning, !hasEstimates else { return }
         let order = CleanScanner.categoryOrder
         categories = (categories.filter { $0.id != category.id } + [category]).sorted {
             (order.firstIndex(of: $0.id) ?? order.count) < (order.firstIndex(of: $1.id) ?? order.count)

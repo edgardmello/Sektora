@@ -485,4 +485,68 @@ struct CleanModelProgressTests {
         try await waitUntil { !model.isScanning }
         #expect(model.categories.flatMap(\.items).map(\.name) == ["c"])
     }
+
+    @Test
+    func partialFromAReplacedScanIsIgnored() async throws {
+        let (release, releaser) = AsyncStream.makeStream(of: Void.self)
+        let (reached, reach) = AsyncStream.makeStream(of: Void.self)
+        // Separate streams: cancelling the first scan ends its stream.
+        let (firstRelease, _) = AsyncStream.makeStream(of: Void.self)
+        let firstOnCategory = OSAllocatedUnfairLock<(@Sendable (CleanCategoryResult) -> Void)?>(initialState: nil)
+        let scans = OSAllocatedUnfairLock(initialState: 0)
+        let stale = category(.buildArtifacts, "old")
+        let fresh = category(.userCaches, "new")
+        let model = CleanModel(codeSignCloneRoot: nil) { _, _, _, onCategory in
+            if scans.withLock({ $0 += 1; return $0 }) == 1 {
+                firstOnCategory.withLock { $0 = onCategory }
+                reach.yield()
+                for await _ in firstRelease { break }
+                throw CancellationError()
+            }
+            onCategory?(fresh)
+            // The replaced first scan reports a category after this scan started.
+            firstOnCategory.withLock { $0 }?(stale)
+            reach.yield()
+            for await _ in release { break }
+            return CleanScanResult(categories: [fresh], runningBuildTools: [])
+        }
+        var reachedScan = reached.makeAsyncIterator()
+
+        model.refresh()
+        _ = await reachedScan.next()
+        model.refresh()
+        _ = await reachedScan.next()
+        try await waitUntil { !model.categories.isEmpty }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.categories.map(\.id) == [.userCaches])
+        releaser.yield()
+        try await waitUntil { !model.isScanning }
+        #expect(model.categories.map(\.id) == [.userCaches])
+    }
+
+    @Test
+    func partialAfterACompleteResultIsIgnored() async throws {
+        let (release, releaser) = AsyncStream.makeStream(of: Void.self)
+        let (reached, reach) = AsyncStream.makeStream(of: Void.self)
+        let deliver = OSAllocatedUnfairLock<(@Sendable (CleanCategoryResult) -> Void)?>(initialState: nil)
+        let complete = [category(.userCaches, "a")]
+        let model = CleanModel(codeSignCloneRoot: nil) { _, _, _, onCategory in
+            deliver.withLock { $0 = onCategory }
+            reach.yield()
+            for await _ in release { break }
+            return CleanScanResult(categories: complete, runningBuildTools: [])
+        }
+        var reachedScan = reached.makeAsyncIterator()
+
+        model.refresh()
+        _ = await reachedScan.next()
+        model.apply(CleanScanResult(categories: complete, runningBuildTools: []))
+        #expect(model.isScanning)
+        let late = try #require(deliver.withLock { $0 })
+        late(category(.duplicateDownloads, "late"))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.categories.map(\.id) == [.userCaches])
+        releaser.yield()
+        try await waitUntil { !model.isScanning }
+    }
 }

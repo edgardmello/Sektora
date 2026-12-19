@@ -178,7 +178,7 @@ nonisolated enum CleanTreeWalker {
             }
             guard values.isRegularFile == true else { continue }
             try visit(File(
-                allocatedSize: Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0),
+                allocatedSize: values.allocatedFileSize,
                 modifiedAt: values.contentModificationDate,
                 location: .url(url)
             ))
@@ -187,7 +187,7 @@ nonisolated enum CleanTreeWalker {
 
     private static func allocatedSize(of url: URL) -> Int64 {
         let values = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey])
-        return Int64(values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? 0)
+        return values?.allocatedFileSize ?? 0
     }
 
     // MARK: Bulk attributes
@@ -261,18 +261,13 @@ nonisolated enum CleanTreeWalker {
                   let cloneID: UInt64 = cursor.read(),
                   let extendedFlags: UInt64 = cursor.read(),
                   let cloneReferenceCount: UInt32 = cursor.read() else { return nil }
-            func has(_ bit: Int32) -> Bool { returned.forkattr & attrgroup_t(bit) != 0 }
             let sharing: FileStorageAttributes? =
                 returned.commonattr & identityAttributes == identityAttributes
                     && returned.fileattr & attrgroup_t(ATTR_FILE_LINKCOUNT) != 0
                 ? FileStorageAttributes(
-                    device: UInt64(UInt32(bitPattern: device)),
-                    inode: inode,
-                    linkCount: linkCount,
-                    privateSize: nil,
-                    cloneID: has(ATTR_CMNEXT_CLONEID) ? cloneID : 0,
-                    cloneReferenceCount: has(ATTR_CMNEXT_CLONE_REFCNT) ? cloneReferenceCount : 0,
-                    extendedFlags: has(ATTR_CMNEXT_EXT_FLAGS) ? extendedFlags : 0
+                    device: device, inode: inode, linkCount: linkCount,
+                    cloneID: cloneID, cloneReferenceCount: cloneReferenceCount, extendedFlags: extendedFlags,
+                    returnedExtended: returned.forkattr
                 )
                 : nil
             let modifiedAt = returned.commonattr & attrgroup_t(ATTR_CMN_MODTIME) != 0
@@ -286,5 +281,12 @@ nonisolated enum CleanTreeWalker {
                 sharing: sharing
             )
         }
+    }
+}
+
+extension URLResourceValues {
+    /// Allocated size, preferring the total over the data fork's; 0 when neither was read.
+    nonisolated var allocatedFileSize: Int64 {
+        Int64(totalFileAllocatedSize ?? fileAllocatedSize ?? 0)
     }
 }

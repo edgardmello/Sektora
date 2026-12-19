@@ -233,7 +233,7 @@ struct CleanReclaimEstimateTests {
         let model = CleanModel(codeSignCloneRoot: nil)
         model.apply(scan)
         expectClose(try #require(model.estimatedSize(for: .userCaches)), try allocatedSize(file))
-        expectClose(model.estimatedCleanableSize, try allocatedSize(file))
+        expectClose(model.freedSize(for: model.categories.flatMap(\.items)), try allocatedSize(file))
     }
 
     @Test func clonesOfAnInstalledBrowserFreeNothingUntilItIsGone() throws {
@@ -302,7 +302,7 @@ struct CleanReclaimEstimateTests {
         #expect(model.estimatedSize(for: try #require(items.first { $0.url == url("free") })) == 100)
         #expect(model.freedSize(for: model.categories.flatMap(\.items)) == 1_400)
         // Docker data is excluded; the busy clone is not cleanable.
-        #expect(model.estimatedCleanableSize == 1_300)
+        #expect(model.freedSize(for: items.filter { $0.codeSignBlock == nil }) == 1_300)
 
         model.removeItems([url("b")])
         #expect(model.estimatedSize(for: .oldDownloads) == 100)

@@ -27922,7 +27922,7 @@
       }
     },
     "Scanned %@": {
-      "comment": "Label showing when a scan was completed.",
+      "comment": "Relative time of the last scan or measurement.",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -37571,7 +37571,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apri Monitor di sistema"
+            "value": "Apri Monitoraggio sistema"
           }
         },
         "ja": {

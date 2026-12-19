@@ -31,6 +31,7 @@ nonisolated struct CleanDiskSummary: Hashable, Sendable, Identifiable {
         readings: [VolumeSpaceReading],
         freedSize: ([CleanItem]) -> Int64
     ) -> [CleanDiskSummary] {
+        // `sampledAt` is required by `logicalDisks` but unused here.
         let disks = Dictionary(
             DiskSpaceGrouping.logicalDisks(from: readings, sampledAt: .distantPast).map { ($0.diskID, $0) }
         ) { first, _ in first }

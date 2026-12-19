@@ -85,13 +85,16 @@ nonisolated struct CleanScanExclusions: Sendable {
 
     /// Walkers skip links and prune on entry, so only exact matches are needed here.
     func contains(_ directory: URL) -> Bool {
-        // Directory enumeration can return /private/var for a /var root.
-        names.contains(directory.lastPathComponent.lowercased()) &&
-            paths.contains(directory.standardizedFileURL.path.lowercased())
+        names.contains(directory.lastPathComponent.lowercased()) && containsPath(of: directory)
     }
 
     /// `contains(_:)` for a walker's subdirectory; builds a URL only when the name matches.
     func contains(directoryPath parent: String, name: String) -> Bool {
-        names.contains(name.lowercased()) && contains(URL(fileURLWithPath: parent).appendingPathComponent(name))
+        names.contains(name.lowercased()) && containsPath(of: URL(fileURLWithPath: parent).appendingPathComponent(name))
+    }
+
+    private func containsPath(of directory: URL) -> Bool {
+        // Directory enumeration can return /private/var for a /var root.
+        paths.contains(directory.standardizedFileURL.path.lowercased())
     }
 }

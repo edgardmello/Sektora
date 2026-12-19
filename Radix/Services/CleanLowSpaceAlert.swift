@@ -4,6 +4,7 @@ import Foundation
 /// what would help most there.
 nonisolated struct CleanLowSpaceAlert: Hashable, Sendable, Identifiable {
     struct Gain: Hashable, Sendable {
+        let url: URL
         let name: String
         let freedBytes: Int64
     }
@@ -41,7 +42,7 @@ nonisolated struct CleanLowSpaceAlert: Hashable, Sendable, Identifiable {
             let diskID = DiskSpaceGrouping.diskID(for: reading)
             guard lowIDs.contains(diskID) else { continue }
             let freed = freedSize(item)
-            if freed > 0 { gainsByDisk[diskID, default: []].append(Gain(name: item.name, freedBytes: freed)) }
+            if freed > 0 { gainsByDisk[diskID, default: []].append(Gain(url: item.url, name: item.name, freedBytes: freed)) }
         }
         let swap = lowIDs.contains(DiskSpaceGrouping.bootContainerID)
             ? swapUsedBytes().flatMap { $0 >= swapNoticeBytes ? $0 : nil }

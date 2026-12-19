@@ -72,13 +72,9 @@ nonisolated struct FileStorageAttributes: Equatable, Sendable {
             let flags: UInt64? = optional(ATTR_CMNEXT_EXT_FLAGS)
             let referenceCount: UInt32? = optional(ATTR_CMNEXT_CLONE_REFCNT)
             return FileStorageAttributes(
-                device: UInt64(UInt32(bitPattern: device)),
-                inode: inode,
-                linkCount: linkCount,
-                privateSize: nil,
-                cloneID: cloneID ?? 0,
-                cloneReferenceCount: referenceCount ?? 0,
-                extendedFlags: flags ?? 0
+                device: device, inode: inode, linkCount: linkCount,
+                cloneID: cloneID ?? 0, cloneReferenceCount: referenceCount ?? 0, extendedFlags: flags ?? 0,
+                returnedExtended: returned.forkattr
             )
         }
     }
@@ -127,6 +123,27 @@ nonisolated struct FileStorageAttributes: Equatable, Sendable {
             guard let returned: attribute_set_t = cursor.read() else { return nil }
             return parse(returned, &cursor)
         }
+    }
+}
+
+nonisolated extension FileStorageAttributes {
+    /// The one rule for raw attribute values, so every reader builds the same family keys:
+    /// extended values whose bit is missing from `returnedExtended` count as 0.
+    init(
+        device: dev_t, inode: UInt64, linkCount: UInt32,
+        cloneID: UInt64, cloneReferenceCount: UInt32, extendedFlags: UInt64,
+        returnedExtended: attrgroup_t
+    ) {
+        func has(_ bit: Int32) -> Bool { returnedExtended & attrgroup_t(bit) != 0 }
+        self.init(
+            device: UInt64(UInt32(bitPattern: device)),
+            inode: inode,
+            linkCount: linkCount,
+            privateSize: nil,
+            cloneID: has(ATTR_CMNEXT_CLONEID) ? cloneID : 0,
+            cloneReferenceCount: has(ATTR_CMNEXT_CLONE_REFCNT) ? cloneReferenceCount : 0,
+            extendedFlags: has(ATTR_CMNEXT_EXT_FLAGS) ? extendedFlags : 0
+        )
     }
 }
 
