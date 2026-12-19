@@ -25,6 +25,8 @@ final class CleanModel: ObservableObject {
     /// Free space now and after cleaning, per disk holding cleanable items. Empty
     /// until a complete scan provides estimates.
     @Published private(set) var diskSummaries: [CleanDiskSummary] = []
+    /// Summarized disks below their low-space threshold, refreshed with `diskSummaries`.
+    @Published private(set) var lowSpaceAlerts: [CleanLowSpaceAlert] = []
 
     @Published private(set) var runningCommand: CacheCleanup?
     @Published private(set) var cleanupResult: CacheCleanupExecutor.Result?
@@ -42,6 +44,8 @@ final class CleanModel: ObservableObject {
     private let defaults: UserDefaults
     private let scan: Scan
     private let volumeReadings: () -> [VolumeSpaceReading]
+    private let alertSettings: () -> LowSpaceAlertSettings
+    private let swapUsedBytes: () -> Int64?
     let devRootsStore: CleanDevRootsStore
     private var cleanupTask: Task<CacheCleanupExecutor.Result, Never>?
     private var scanTask: Task<Void, Never>?
@@ -69,7 +73,9 @@ final class CleanModel: ObservableObject {
                 devRoots: devRoots, codeSignCloneRoot: cloneRoot, progress: progress, onCategory: onCategory
             )
         },
-        volumeReadings: @escaping () -> [VolumeSpaceReading] = { VolumeSpaceSampler.readings() }
+        volumeReadings: @escaping () -> [VolumeSpaceReading] = { VolumeSpaceSampler.readings() },
+        alertSettings: @escaping () -> LowSpaceAlertSettings = { .defaults },
+        swapUsedBytes: @escaping () -> Int64? = { SwapUsage.usedBytes() }
     ) {
         self.executor = executor
         self.devRootsStore = devRootsStore
@@ -79,6 +85,8 @@ final class CleanModel: ObservableObject {
         self.defaults = defaults
         self.scan = scan
         self.volumeReadings = volumeReadings
+        self.alertSettings = alertSettings
+        self.swapUsedBytes = swapUsedBytes
         self.autoDeletesClones = defaults.bool(forKey: Self.autoDeleteKey)
     }
 
@@ -124,9 +132,17 @@ final class CleanModel: ObservableObject {
         let cleanable = categories.flatMap(\.items).filter(isCleanable)
         estimatedCleanableSize = freedSize(for: cleanable)
         categoryEstimates = Dictionary(categories.map { ($0.id, freedSize(for: $0.items)) }) { first, _ in first }
-        diskSummaries = hasEstimates
-            ? CleanDiskSummary.summaries(for: cleanable, readings: volumeReadings(), freedSize: freedSize(for:))
-            : []
+        guard hasEstimates else {
+            diskSummaries = []
+            lowSpaceAlerts = []
+            return
+        }
+        let readings = volumeReadings()
+        diskSummaries = CleanDiskSummary.summaries(for: cleanable, readings: readings, freedSize: freedSize(for:))
+        lowSpaceAlerts = CleanLowSpaceAlert.alerts(
+            for: diskSummaries, items: cleanable, readings: readings, settings: alertSettings(),
+            swapUsedBytes: swapUsedBytes, freedSize: { estimatedSize(for: $0) ?? 0 }
+        )
     }
 
     func size(for risk: CleanRisk) -> Int64 {

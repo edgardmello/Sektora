@@ -8,6 +8,7 @@ struct CleanView: View {
     let revealInFinder: (URL) -> Void
     let scanFolder: (URL) -> Void
     let trash: ([URL]) async -> [URL]
+    let openSystemMonitor: () -> Void
     let close: () -> Void
 
     @State private var pendingCleanup: CleanItem?
@@ -214,6 +215,9 @@ struct CleanView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(spaceWarning).font(.callout).foregroundStyle(.secondary)
+                    ForEach(model.lowSpaceAlerts) { alert in
+                        lowSpaceBanner(alert)
+                    }
                     buildToolWarning
                     ForEach(CleanRisk.allCases, id: \.self) { risk in
                         riskSection(risk)
@@ -222,6 +226,49 @@ struct CleanView: View {
                 .padding(16)
             }
         }
+    }
+
+    private func lowSpaceBanner(_ alert: CleanLowSpaceAlert) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(
+                    String(
+                        format: String(localized: "%1$@ is almost full: %2$@ free", comment: "Clean low-space banner title: disk name and its free space."),
+                        alert.disk.name, RadixFormatters.size(alert.disk.freeBytes)
+                    )
+                )
+                .font(.callout.weight(.semibold))
+                if !alert.gains.isEmpty {
+                    Text(String(localized: "Biggest gains here", comment: "Clean low-space banner: heading above the items that free the most space on the low disk."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(alert.gains, id: \.self) { gain in
+                        Text(verbatim: "\(gain.name) · ~\(RadixFormatters.size(gain.freedBytes))")
+                            .font(.callout.monospacedDigit())
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                if let swap = alert.swapUsedBytes {
+                    HStack(spacing: 8) {
+                        Text(
+                            String(
+                                format: String(localized: "Swap is using %@. Quitting memory-heavy apps frees it.", comment: "Clean low-space banner: swap in use on the boot disk."),
+                                RadixFormatters.size(swap)
+                            )
+                        )
+                        .font(.callout)
+                        Button(String(localized: "Open System Monitor", comment: "Clean low-space banner button that opens the System Monitor tool."), action: openSystemMonitor)
+                            .controlSize(.small)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder

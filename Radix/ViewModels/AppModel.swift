@@ -244,7 +244,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var usageStats = AppUsageStats.empty
 
     @Published private(set) var activeTool: WorkspaceTool?
-    let clean = CleanModel()
+    let clean = CleanModel(alertSettings: { DiskDiagnosisModel.loadSettings() })
     let projects = ProjectsModel()
     let aiUsage = AIUsageModel()
     let folderInsights = FolderInsightsModel()
