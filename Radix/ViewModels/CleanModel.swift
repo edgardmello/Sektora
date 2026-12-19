@@ -22,6 +22,9 @@ final class CleanModel: ObservableObject {
     private(set) var estimatedCleanableSize: Int64 = 0
     private var reclaim = CleanReclaimIndex.empty
     private var categoryEstimates: [CleanCategoryID: Int64] = [:]
+    /// Free space now and after cleaning, per disk holding cleanable items. Empty
+    /// until a complete scan provides estimates.
+    @Published private(set) var diskSummaries: [CleanDiskSummary] = []
 
     @Published private(set) var runningCommand: CacheCleanup?
     @Published private(set) var cleanupResult: CacheCleanupExecutor.Result?
@@ -38,6 +41,7 @@ final class CleanModel: ObservableObject {
     private let activityLog: CleanupActivityLog
     private let defaults: UserDefaults
     private let scan: Scan
+    private let volumeReadings: () -> [VolumeSpaceReading]
     let devRootsStore: CleanDevRootsStore
     private var cleanupTask: Task<CacheCleanupExecutor.Result, Never>?
     private var scanTask: Task<Void, Never>?
@@ -64,7 +68,8 @@ final class CleanModel: ObservableObject {
             try await CleanScanner.scan(
                 devRoots: devRoots, codeSignCloneRoot: cloneRoot, progress: progress, onCategory: onCategory
             )
-        }
+        },
+        volumeReadings: @escaping () -> [VolumeSpaceReading] = { VolumeSpaceSampler.readings() }
     ) {
         self.executor = executor
         self.devRootsStore = devRootsStore
@@ -73,6 +78,7 @@ final class CleanModel: ObservableObject {
         self.activityLog = activityLog
         self.defaults = defaults
         self.scan = scan
+        self.volumeReadings = volumeReadings
         self.autoDeletesClones = defaults.bool(forKey: Self.autoDeleteKey)
     }
 
@@ -80,10 +86,6 @@ final class CleanModel: ObservableObject {
         cleanupTask?.cancel()
         scanTask?.cancel()
         scheduleTask?.cancel()
-    }
-
-    var totalCleanableSize: Int64 {
-        categories.lazy.flatMap(\.items).filter(isCleanable).reduce(0) { $0 + $1.allocatedSize }
     }
 
     private func isCleanable(_ item: CleanItem) -> Bool {
@@ -117,9 +119,14 @@ final class CleanModel: ObservableObject {
         hasEstimates && Self.hasEstimate(item.category) ? freedSize(for: [item]) : nil
     }
 
+    /// Also re-reads free space, so call it whenever the listed items or the disks change.
     private func updateEstimates() {
-        estimatedCleanableSize = freedSize(for: categories.lazy.flatMap(\.items).filter(isCleanable))
+        let cleanable = categories.flatMap(\.items).filter(isCleanable)
+        estimatedCleanableSize = freedSize(for: cleanable)
         categoryEstimates = Dictionary(categories.map { ($0.id, freedSize(for: $0.items)) }) { first, _ in first }
+        diskSummaries = hasEstimates
+            ? CleanDiskSummary.summaries(for: cleanable, readings: volumeReadings(), freedSize: freedSize(for:))
+            : []
     }
 
     func size(for risk: CleanRisk) -> Int64 {
@@ -270,9 +277,9 @@ final class CleanModel: ObservableObject {
         availableCommands = commands.filter { executor.resolve($0) != nil }
         categories = result.categories
         reclaim = result.reclaim
-        updateEstimates()
         runningBuildTools = result.runningBuildTools
         scannedAt = Date()
+        updateEstimates()
         visibleRowLimit = Self.rowPageSize
         let live = Set(result.categories.flatMap(\.items).filter(\.canTrash).map(\.url))
         selectedIDs.formIntersection(live)

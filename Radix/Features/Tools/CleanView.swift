@@ -18,6 +18,7 @@ struct CleanView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            diskSummaries
             Divider()
             content
             Divider()
@@ -102,9 +103,11 @@ struct CleanView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(WorkspaceTool.clean.title)
                     .font(.headline)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if model.isScanning && !showsScanningPlaceholder {
@@ -131,33 +134,48 @@ struct CleanView: View {
         model.isScanning && model.categories.allSatisfy { $0.items.isEmpty }
     }
 
-    private var subtitle: String {
-        if model.isScanning && model.scannedAt == nil {
-            return String(localized: "Scanning cleanable data…", comment: "Progress subtitle while scanning clean categories.")
-        }
-        let total = RadixFormatters.size(model.totalCleanableSize)
-        if CleanReclaimIndex.isMeaningfullyLower(freed: model.estimatedCleanableSize, listed: model.totalCleanableSize) {
-            let freed = RadixFormatters.size(model.estimatedCleanableSize)
-            if let scannedAt = model.scannedAt {
-                return String(
-                    format: String(localized: "~%1$@ freed of %2$@ listed · scanned %3$@", comment: "Clean summary: estimated space freed, listed size and relative scan time."),
-                    freed, total, RadixFormatters.date(scannedAt)
-                )
-            }
-            return String(
-                format: String(localized: "~%1$@ freed of %2$@ listed", comment: "Clean summary without a scan time: estimated space freed and listed size."),
-                freed, total
-            )
-        }
+    private var subtitle: String? {
         if let scannedAt = model.scannedAt {
             return String(
-                format: String(localized: "%@ cleanable · scanned %@", comment: "Clean summary: total size and relative scan time."),
-                total, RadixFormatters.date(scannedAt)
+                format: String(localized: "Scanned %@", comment: "Label showing when a scan was completed."),
+                RadixFormatters.date(scannedAt)
             )
         }
+        return model.isScanning
+            ? String(localized: "Scanning cleanable data…", comment: "Progress subtitle while scanning clean categories.")
+            : nil
+    }
+
+    @ViewBuilder
+    private var diskSummaries: some View {
+        if !model.diskSummaries.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(model.diskSummaries) { disk in
+                    Text(diskLine(disk))
+                }
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+        }
+    }
+
+    /// "Name · X free · cleaning frees ~Y → ~Z free"; "~" marks values that rest
+    /// on an estimate meaningfully lower than the listed size.
+    private func diskLine(_ disk: CleanDiskSummary) -> String {
+        let free = RadixFormatters.size(disk.freeBytes)
+        guard disk.freedBytes > 0 else {
+            return String(
+                format: String(localized: "%1$@ · %2$@ free", comment: "Clean disk summary: disk name and its free space."),
+                disk.name, free
+            )
+        }
+        let prefix = CleanReclaimIndex.isMeaningfullyLower(freed: disk.freedBytes, listed: disk.listedBytes) ? "~" : ""
         return String(
-            format: String(localized: "%@ cleanable", comment: "Clean summary without a scan time."),
-            total
+            format: String(localized: "%1$@ · %2$@ free · cleaning frees %3$@ → %4$@ free", comment: "Clean disk summary: disk name, free space now, space cleaning frees there and free space after. The 3rd and 4th values may start with ~ when estimated."),
+            disk.name, free, prefix + RadixFormatters.size(disk.freedBytes), prefix + RadixFormatters.size(disk.freeAfterBytes)
         )
     }
 
