@@ -599,7 +599,7 @@ struct CleanView: View {
                 }
             }
             .disabled(model.selectedItems.isEmpty || isMovingToTrash || model.runningCommand != nil ||
-                      model.isDeletingClones || isReadOnly())
+                      model.isDeletingClones || model.isScanning || isReadOnly())
             .keyboardShortcut(.delete, modifiers: [])
         }
         .padding(.horizontal, 16)
@@ -608,7 +608,8 @@ struct CleanView: View {
 
     private func moveToTrash() {
         let urls = model.selectedItems.map(\.url)
-        guard !urls.isEmpty else { return }
+        // A scan's result predates the trash and would list the moved items again.
+        guard !urls.isEmpty, !model.isScanning else { return }
         isMovingToTrash = true
         Task {
             let moved = await trash(urls)
