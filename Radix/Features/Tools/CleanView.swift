@@ -8,6 +8,7 @@ struct CleanView: View {
     let revealInFinder: (URL) -> Void
     let scanFolder: (URL) -> Void
     let trash: ([URL]) async -> [URL]
+    let openSystemMonitor: () -> Void
     let close: () -> Void
 
     @State private var pendingCleanup: CleanItem?
@@ -18,6 +19,7 @@ struct CleanView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            diskSummaries
             Divider()
             content
             Divider()
@@ -69,7 +71,7 @@ struct CleanView: View {
             Text(
                 String(
                     format: String(localized: "Frees about %@. Each copy is checked again right before removal, and copies a running browser uses are skipped.", comment: "Confirmation message for permanently deleting unused browser copies: estimated space freed."),
-                    RadixFormatters.size(model.removableClonesFreedSize)
+                    RadixFormatters.size(model.removableClonesFreedSize ?? model.removableClones.reduce(0) { $0 + $1.allocatedSize })
                 )
             )
         }
@@ -102,17 +104,22 @@ struct CleanView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(WorkspaceTool.clean.title)
                     .font(.headline)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer()
+            if model.isScanning && !showsScanningPlaceholder {
+                ProgressView().controlSize(.small)
+            }
             Button {
                 model.refresh()
             } label: {
                 Label(String(localized: "Scan again", comment: "Button to rescan for large files."), systemImage: "arrow.clockwise")
             }
-            .disabled(model.isScanning || model.runningCommand != nil || model.isDeletingClones)
+            .disabled(model.isScanning || model.runningCommand != nil || model.isDeletingClones || isMovingToTrash)
 
             Button(action: close) {
                 Image(systemName: "xmark")
@@ -123,39 +130,59 @@ struct CleanView: View {
         .padding(.vertical, 10)
     }
 
-    private var subtitle: String {
-        if model.isScanning && model.categories.isEmpty {
-            return String(localized: "Scanning cleanable data…", comment: "Progress subtitle while scanning clean categories.")
-        }
-        let total = RadixFormatters.size(model.totalCleanableSize)
-        if CleanReclaimIndex.isMeaningfullyLower(freed: model.estimatedCleanableSize, listed: model.totalCleanableSize) {
-            let freed = RadixFormatters.size(model.estimatedCleanableSize)
-            if let scannedAt = model.scannedAt {
-                return String(
-                    format: String(localized: "~%1$@ freed of %2$@ listed · scanned %3$@", comment: "Clean summary: estimated space freed, listed size and relative scan time."),
-                    freed, total, RadixFormatters.date(scannedAt)
-                )
-            }
-            return String(
-                format: String(localized: "~%1$@ freed of %2$@ listed", comment: "Clean summary without a scan time: estimated space freed and listed size."),
-                freed, total
-            )
-        }
+    /// Until a scan lists something, a placeholder replaces the categories.
+    private var showsScanningPlaceholder: Bool {
+        model.isScanning && model.categories.allSatisfy { $0.items.isEmpty }
+    }
+
+    private var subtitle: String? {
         if let scannedAt = model.scannedAt {
             return String(
-                format: String(localized: "%@ cleanable · scanned %@", comment: "Clean summary: total size and relative scan time."),
-                total, RadixFormatters.date(scannedAt)
+                format: String(localized: "Scanned %@", comment: "Relative time of the last scan or measurement."),
+                RadixFormatters.date(scannedAt)
             )
         }
+        return model.isScanning
+            ? String(localized: "Scanning cleanable data…", comment: "Progress subtitle while scanning clean categories.")
+            : nil
+    }
+
+    @ViewBuilder
+    private var diskSummaries: some View {
+        if !model.diskSummaries.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(model.diskSummaries) { disk in
+                    Text(diskLine(disk))
+                }
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+        }
+    }
+
+    /// "Name · X free · cleaning frees ~Y → ~Z free"; "~" marks values that rest
+    /// on an estimate meaningfully lower than the listed size.
+    private func diskLine(_ disk: CleanDiskSummary) -> String {
+        let free = RadixFormatters.size(disk.freeBytes)
+        guard disk.freedBytes > 0 else {
+            return String(
+                format: String(localized: "%1$@ · %2$@ free", comment: "Clean disk summary: disk name and its free space."),
+                disk.name, free
+            )
+        }
+        let prefix = CleanReclaimIndex.isMeaningfullyLower(freed: disk.freedBytes, listed: disk.listedBytes) ? "~" : ""
         return String(
-            format: String(localized: "%@ cleanable", comment: "Clean summary without a scan time."),
-            total
+            format: String(localized: "%1$@ · %2$@ free · cleaning frees %3$@ → %4$@ free", comment: "Clean disk summary: disk name, free space now, space cleaning frees there and free space after. The 3rd and 4th values may start with ~ when estimated."),
+            disk.name, free, prefix + RadixFormatters.size(disk.freedBytes), prefix + RadixFormatters.size(disk.freeAfterBytes)
         )
     }
 
     @ViewBuilder
     private var content: some View {
-        if model.isScanning && model.categories.isEmpty {
+        if showsScanningPlaceholder {
             VStack(spacing: 12) {
                 ProgressView()
                 Text(String(localized: "Scanning cleanable data…", comment: "Progress subtitle while scanning clean categories."))
@@ -188,6 +215,9 @@ struct CleanView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(spaceWarning).font(.callout).foregroundStyle(.secondary)
+                    ForEach(model.lowSpaceAlerts) { alert in
+                        lowSpaceBanner(alert)
+                    }
                     buildToolWarning
                     ForEach(CleanRisk.allCases, id: \.self) { risk in
                         riskSection(risk)
@@ -196,6 +226,49 @@ struct CleanView: View {
                 .padding(16)
             }
         }
+    }
+
+    private func lowSpaceBanner(_ alert: CleanLowSpaceAlert) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(
+                    String(
+                        format: String(localized: "%1$@ is almost full: %2$@ free", comment: "Clean low-space banner title: disk name and its free space."),
+                        alert.disk.name, RadixFormatters.size(alert.disk.freeBytes)
+                    )
+                )
+                .font(.callout.weight(.semibold))
+                if !alert.gains.isEmpty {
+                    Text(String(localized: "Biggest gains here", comment: "Clean low-space banner: heading above the items that free the most space on the low disk."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(alert.gains, id: \.url) { gain in
+                        Text(verbatim: "\(gain.name) · ~\(RadixFormatters.size(gain.freedBytes))")
+                            .font(.callout.monospacedDigit())
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                if let swap = alert.swapUsedBytes {
+                    HStack(spacing: 8) {
+                        Text(
+                            String(
+                                format: String(localized: "Swap is using %@. Quitting memory-heavy apps frees it.", comment: "Clean low-space banner: swap in use on the boot disk."),
+                                RadixFormatters.size(swap)
+                            )
+                        )
+                        .font(.callout)
+                        Button(String(localized: "Open System Monitor", comment: "Clean low-space banner button that opens the System Monitor tool."), action: openSystemMonitor)
+                            .controlSize(.small)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder
@@ -591,7 +664,7 @@ struct CleanView: View {
                 }
             }
             .disabled(model.selectedItems.isEmpty || isMovingToTrash || model.runningCommand != nil ||
-                      model.isDeletingClones || isReadOnly())
+                      model.isDeletingClones || model.isScanning || isReadOnly())
             .keyboardShortcut(.delete, modifiers: [])
         }
         .padding(.horizontal, 16)
@@ -600,7 +673,8 @@ struct CleanView: View {
 
     private func moveToTrash() {
         let urls = model.selectedItems.map(\.url)
-        guard !urls.isEmpty else { return }
+        // A scan's result predates the trash and would list the moved items again.
+        guard !urls.isEmpty, !model.isScanning else { return }
         isMovingToTrash = true
         Task {
             let moved = await trash(urls)

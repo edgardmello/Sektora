@@ -750,6 +750,7 @@ private extension ContentView {
                 trash: { urls in
                     await appModel.trashFiles(urls)
                 },
+                openSystemMonitor: { appModel.selectTool(.systemMonitor) },
                 close: { appModel.selectTool(nil) }
             )
         case .aiUsage:

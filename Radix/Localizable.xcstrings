@@ -27922,7 +27922,7 @@
       }
     },
     "Scanned %@": {
-      "comment": "Label showing when a scan was completed.",
+      "comment": "Relative time of the last scan or measurement.",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -37329,214 +37329,320 @@
         }
       }
     },
-    "%@ cleanable": {
-      "comment": "Total cleanable size in the Clean footer.",
+    "%1$@ · %2$@ free": {
+      "comment": "Clean disk summary: disk name and its free space.",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ bereinigbar"
+            "value": "%1$@ · %2$@ frei"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ cleanable"
+            "value": "%1$@ · %2$@ free"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ limpiable"
+            "value": "%1$@ · %2$@ libres"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ nettoyable"
+            "value": "%1$@ · %2$@ disponibles"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ eliminabile"
+            "value": "%1$@ · %2$@ liberi"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "削除可能 %@"
+            "value": "%1$@ · 空き %2$@"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ можно очистить"
+            "value": "%1$@ · свободно %2$@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "可清理 %@"
+            "value": "%1$@ · 可用 %2$@"
           }
         }
       }
     },
-    "%@ cleanable · scanned %@": {
-      "comment": "Clean header summary with size and scan date.",
+    "%1$@ · %2$@ free · cleaning frees %3$@ → %4$@ free": {
+      "comment": "Clean disk summary: disk name, free space now, space cleaning frees there and free space after. The 3rd and 4th values may start with ~ when estimated.",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ bereinigbar · gescannt %@"
+            "value": "%1$@ · %2$@ frei · Bereinigen gibt %3$@ frei → %4$@ frei"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ cleanable · scanned %@"
+            "value": "%1$@ · %2$@ free · cleaning frees %3$@ → %4$@ free"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ limpiable · analizado %@"
+            "value": "%1$@ · %2$@ libres · limpiar libera %3$@ → %4$@ libres"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ nettoyable · analysé %@"
+            "value": "%1$@ · %2$@ disponibles · le nettoyage libère %3$@ → %4$@ disponibles"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ eliminabile · analizzato %@"
+            "value": "%1$@ · %2$@ liberi · la pulizia libera %3$@ → %4$@ liberi"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "削除可能 %@ · スキャン済み %@"
+            "value": "%1$@ · 空き %2$@ · クリーンアップで %3$@ 解放 → 空き %4$@"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ можно очистить · проверено %@"
+            "value": "%1$@ · свободно %2$@ · очистка освободит %3$@ → свободно %4$@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "可清理 %@ · 已扫描 %@"
+            "value": "%1$@ · 可用 %2$@ · 清理可释放 %3$@ → 可用 %4$@"
           }
         }
       }
     },
-    "~%1$@ freed of %2$@ listed · scanned %3$@": {
-      "comment": "Clean summary: estimated space freed, listed size and relative scan time.",
+    "%1$@ is almost full: %2$@ free": {
+      "comment": "Clean low-space banner title: disk name and its free space.",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%2$@ aufgelistet · gibt ~%1$@ frei · gescannt %3$@"
+            "value": "%1$@ ist fast voll: %2$@ frei"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "~%1$@ freed of %2$@ listed · scanned %3$@"
+            "value": "%1$@ is almost full: %2$@ free"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "~%1$@ liberados de %2$@ listados · analizado %3$@"
+            "value": "%1$@ está casi lleno: %2$@ libres"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "~%1$@ libérés sur %2$@ listés · analysé %3$@"
+            "value": "%1$@ est presque plein : %2$@ disponibles"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "~%1$@ liberati su %2$@ elencati · analizzato %3$@"
+            "value": "%1$@ è quasi pieno: %2$@ liberi"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "表示 %2$@ のうち ~%1$@ を解放 · スキャン済み %3$@"
+            "value": "%1$@ の空き容量がほとんどありません：空き %2$@"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "~%1$@ освободится из %2$@ в списке · проверено %3$@"
+            "value": "%1$@ почти заполнен: свободно %2$@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "列出 %2$@，可释放 ~%1$@ · 已扫描 %3$@"
+            "value": "%1$@ 几乎已满：可用 %2$@"
           }
         }
       }
     },
-    "~%1$@ freed of %2$@ listed": {
-      "comment": "Clean summary without a scan time: estimated space freed and listed size.",
+    "Biggest gains here": {
+      "comment": "Clean low-space banner: heading above the items that free the most space on the low disk.",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%2$@ aufgelistet · gibt ~%1$@ frei"
+            "value": "Größte Einsparungen hier"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "~%1$@ freed of %2$@ listed"
+            "value": "Biggest gains here"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "~%1$@ liberados de %2$@ listados"
+            "value": "Lo que más libera aquí"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "~%1$@ libérés sur %2$@ listés"
+            "value": "Plus gros gains ici"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "~%1$@ liberati su %2$@ elencati"
+            "value": "Maggiori guadagni qui"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "表示 %2$@ のうち ~%1$@ を解放"
+            "value": "ここで最も空きを増やせる項目"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "~%1$@ освободится из %2$@ в списке"
+            "value": "Больше всего освободят здесь"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "列出 %2$@，可释放 ~%1$@"
+            "value": "此处可释放最多的项目"
+          }
+        }
+      }
+    },
+    "Open System Monitor": {
+      "comment": "Clean low-space banner button that opens the System Monitor tool.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Systemmonitor öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open System Monitor"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir Monitor del sistema"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir le Moniteur système"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri Monitoraggio sistema"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システムモニタを開く"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть системный монитор"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开系统监视器"
+          }
+        }
+      }
+    },
+    "Swap is using %@. Quitting memory-heavy apps frees it.": {
+      "comment": "Clean low-space banner: swap in use on the boot disk.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swap belegt %@. Beende speicherintensive Apps, um ihn freizugeben."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swap is using %@. Quitting memory-heavy apps frees it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La memoria de intercambio ocupa %@. Cerrar las apps que más memoria usan la libera."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le swap occupe %@. Quitter les apps gourmandes en mémoire le libère."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lo swap occupa %@. Chiudere le app che usano molta memoria lo libera."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スワップが %@ 使用中です。メモリを多く使うアプリを終了すると解放されます。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подкачка занимает %@. Закройте приложения, которым нужно много памяти, чтобы освободить её."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交换空间占用 %@。退出占用大量内存的 App 即可释放。"
           }
         }
       }

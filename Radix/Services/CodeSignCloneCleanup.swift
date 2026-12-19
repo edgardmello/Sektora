@@ -149,20 +149,10 @@ nonisolated enum CodeSignCloneScanner {
     }
 
     private nonisolated static func allocatedSize(of url: URL, tally: inout ReclaimTally?) -> Int64 {
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: url, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in true }
-        ) else { return 0 }
         var total: Int64 = 0
-        while let file = enumerator.nextObject() as? URL {
-            guard let values = try? file.resourceValues(forKeys: Set(keys)) else { continue }
-            // The enumerator never follows links. Calling skipDescendants() here
-            // would skip the rest of the enclosing directory (framework bundles
-            // are full of links) and undercount the clone by ~99%.
-            guard values.isSymbolicLink != true, values.isRegularFile == true else { continue }
-            let size = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
-            total += size
-            tally?.addFile(at: file, allocatedSize: size)
+        CleanTreeWalker.walk(url, tick: {}) { file in
+            total += file.allocatedSize
+            tally?.addFile(file)
         }
         return total
     }
