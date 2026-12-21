@@ -729,6 +729,8 @@ struct CleanView: View {
             String(localized: "Files in the Trash still take up space until they are deleted. This includes the Trash of other connected disks.", comment: "Explanation of the Trash category in the clean tool.")
         case .localSnapshots:
             String(localized: "Snapshots keep recently deleted data on this disk. macOS removes them by itself when space runs low; backups on your backup disk are not affected.", comment: "Explanation of the local Time Machine snapshots category.")
+        case .spotlightJournals:
+            String(localized: "macOS keeps every Spotlight processing journal instead of replacing the finished one, so this folder grows by the day. Spotlight rebuilds them from your documents.", comment: "Explanation of the Spotlight index journals category.")
         case .mailAttachments:
             String(localized: "Attachments of 1 MB or more. Mail can download them again only while the message is still on the server.", comment: "Explanation of the Mail attachments category.")
         case .appLeftovers:
@@ -744,19 +746,31 @@ struct CleanView: View {
     }
 
     private func deleteAllTitle(_ category: CleanCategoryResult) -> String {
-        guard category.id == .trash else {
-            return String(localized: "Delete all snapshots…", comment: "Button that asks before deleting every local Time Machine snapshot.")
+        switch category.id {
+        case .trash:
+            String(
+                format: String(localized: "Empty Trash (%@)…", comment: "Button that asks before permanently deleting every Trash item: total size."),
+                sizeLabel(listed: category.totalSize, freed: model.estimatedSize(for: category.id))
+            )
+        case .spotlightJournals:
+            String(
+                format: String(localized: "Delete all journals (%@)…", comment: "Button that asks before permanently deleting every Spotlight index journal: total size."),
+                sizeLabel(listed: category.totalSize, freed: model.estimatedSize(for: category.id))
+            )
+        default:
+            String(localized: "Delete all snapshots…", comment: "Button that asks before deleting every local Time Machine snapshot.")
         }
-        return String(
-            format: String(localized: "Empty Trash (%@)…", comment: "Button that asks before permanently deleting every Trash item: total size."),
-            sizeLabel(listed: category.totalSize, freed: model.estimatedSize(for: category.id))
-        )
     }
 
     private var deletionTitle: String {
-        pendingDeletion.first?.category == .localSnapshots
-            ? String(format: String(localized: "Delete %lld local snapshots?", comment: "Confirmation title for deleting local Time Machine snapshots."), pendingDeletion.count)
-            : String(format: String(localized: "Delete %lld Trash items permanently?", comment: "Confirmation title for permanently deleting Trash items."), pendingDeletion.count)
+        switch pendingDeletion.first?.category {
+        case .localSnapshots:
+            String(format: String(localized: "Delete %lld local snapshots?", comment: "Confirmation title for deleting local Time Machine snapshots."), pendingDeletion.count)
+        case .spotlightJournals:
+            String(format: String(localized: "Delete %lld Spotlight index journals permanently?", comment: "Confirmation title for permanently deleting Spotlight index journals."), pendingDeletion.count)
+        default:
+            String(format: String(localized: "Delete %lld Trash items permanently?", comment: "Confirmation title for permanently deleting Trash items."), pendingDeletion.count)
+        }
     }
 
     private func deletionMessage(_ items: [CleanItem]) -> String {
@@ -917,6 +931,8 @@ extension CleanCategoryID {
             String(localized: "Browser Caches", comment: "Clean category for browser caches.")
         case .systemLogs:
             String(localized: "System Logs", comment: "Clean category for user-level logs.")
+        case .spotlightJournals:
+            String(localized: "Spotlight Index Journals", comment: "Clean category for CoreSpotlight document-processing journals that macOS rebuilds on its own.")
         case .xcodeDerivedData:
             String(localized: "Xcode Derived Data", comment: "Clean category for Xcode build intermediates.")
         case .packageCaches:
@@ -958,6 +974,7 @@ extension CleanCategoryID {
         case .browserCodeSignClones: "square.on.square.dashed"
         case .browserCaches: "globe"
         case .systemLogs: "doc.text"
+        case .spotlightJournals: "magnifyingglass"
         case .xcodeDerivedData: "hammer"
         case .packageCaches: "shippingbox"
         case .trash: "trash"
