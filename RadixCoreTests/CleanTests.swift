@@ -31,8 +31,8 @@ struct CleanScannerTests {
     @Test
     func mapsEveryCategoryToItsRiskGroup() {
         let safe: [CleanCategoryID] = [.userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs, .xcodeDerivedData, .packageCaches, .buildArtifacts]
-        let review: [CleanCategoryID] = [.oldDownloads, .duplicateDownloads, .largeOldFiles, .duplicateFiles, .dependencies, .trackedBuildOutput]
-        let care: [CleanCategoryID] = [.iosBackups, .xcodeArchives, .dockerData]
+        let review: [CleanCategoryID] = [.trash, .localSnapshots, .oldDownloads, .duplicateDownloads, .largeOldFiles, .duplicateFiles, .dependencies, .trackedBuildOutput]
+        let care: [CleanCategoryID] = [.iosBackups, .mailAttachments, .appLeftovers, .xcodeArchives, .dockerData]
         for id in safe { #expect(id.risk == .safe) }
         for id in review { #expect(id.risk == .review) }
         for id in care { #expect(id.risk == .care) }
@@ -237,7 +237,7 @@ struct CleanScannerTests {
     @Test
     func cancellationStopsHarmlessProcess() async throws {
         let task = Task {
-            try await CacheCleanupExecutor.runProcess(URL(filePath: "/bin/sleep"), ["30"], [:])
+            try await CacheCleanupExecutor.runProcess(URL(filePath: "/bin/sleep"), ["30"], [:], timeout: nil)
         }
         try await Task.sleep(for: .milliseconds(200))
         task.cancel()
@@ -254,14 +254,14 @@ struct CleanScannerTests {
         let scan = try await CleanScanner.scan(home: home)
         let model = CleanModel(executor: CacheCleanupExecutor(
             resolve: { $0 == .brew ? nil : URL(fileURLWithPath: "/fake") },
-            run: { _, _, _ in Issue.record("Unexpected cleanup"); return 1 }
+            run: { _, _, _, _ in Issue.record("Unexpected cleanup"); return 1 }
         ))
         model.apply(scan)
         let items = result(scan.categories, .packageCaches).items
         #expect(items.compactMap(\.cleanupCommand?.display).sorted() == [
             "brew cleanup --prune=all", "npm cache clean --force", "npm cache npx rm --force", "uv cache clean"
         ])
-        #expect(model.availableCommands == [.npm, .npx, .uv])
+        #expect(model.availableCommands == [.npm, .npx, .uv, .uvPrune])
         model.selectAll(in: .packageCaches)
         #expect(model.selectedIDs.isEmpty)
         model.selectedIDs = Set(items.map(\.url))
@@ -284,7 +284,8 @@ struct CleanScannerTests {
         var executor = CacheCleanupExecutor(
             resolve: { _ in nil },
             freeBytes: { _ in ran.withLock { $0 ? 200 : 100 } },
-            run: { executable, arguments, env in
+            run: { executable, arguments, env, timeout in
+                #expect(timeout == nil)
                 #expect(executable.path == "/fake/uv")
                 #expect(arguments == ["cache", "clean"])
                 #expect(env["UV_CACHE_DIR"] == url.path)
@@ -299,7 +300,7 @@ struct CleanScannerTests {
         #expect(await executor.execute(item) == .completed(gain: 0))
         executor.freeBytes = { _ in nil }
         #expect(await executor.execute(item) == .completed(gain: nil))
-        executor.run = { _, _, _ in 1 }
+        executor.run = { _, _, _, _ in 1 }
         #expect(await executor.execute(item) == .failed)
     }
 
@@ -340,6 +341,71 @@ struct CleanScannerTests {
     }
 
     @Test
+    func reportsEachCategoryOnceAndKeepsTheFixedOrder() async throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let old = now.addingTimeInterval(-CleanScanner.oldDownloadAge - 3600)
+        try write(4096, to: home.appendingPathComponent("Library/Caches/com.example.app/data.bin"))
+        try write(4096, to: home.appendingPathComponent(".cache/tool/data.bin"))
+        try write(4096, to: home.appendingPathComponent("Library/Caches/Google/Chrome/data.bin"))
+        try write(4096, to: home.appendingPathComponent("Library/Logs/app.log"))
+        try write(4096, to: home.appendingPathComponent("Library/Developer/Xcode/DerivedData/Proj/obj.o"))
+        try write(4096, to: home.appendingPathComponent(".npm/_cacache/data.bin"))
+        try write(4096, to: home.appendingPathComponent("Downloads/old.zip"), modifiedAt: old)
+        try write(4096, to: home.appendingPathComponent("Downloads/a.bin"), repeating: 7)
+        try write(4096, to: home.appendingPathComponent("Downloads/b.bin"), repeating: 7)
+        try write(4096, to: home.appendingPathComponent("Library/Application Support/MobileSync/Backup/device/data"))
+        try write(4096, to: home.appendingPathComponent("Library/Developer/Xcode/Archives/2024-01-01/App.xcarchive/Info.plist"))
+        try write(4096, to: home.appendingPathComponent("Library/Containers/com.docker.docker/Data/vms/0/Docker.raw"))
+        let dev = home.appendingPathComponent("dev")
+        try write(4096, to: dev.appendingPathComponent("crate/Cargo.toml"))
+        try write(4096, to: dev.appendingPathComponent("crate/target/obj.o"))
+        try write(4096, to: dev.appendingPathComponent("web/package.json"))
+        try write(4096, to: dev.appendingPathComponent("web/node_modules/pkg"))
+        let tracked = dev.appendingPathComponent("tracked")
+        try write(4096, to: tracked.appendingPathComponent("Cargo.toml"))
+        try write(4096, to: tracked.appendingPathComponent("target/committed.o"))
+        for args in [["init", "-q"], ["add", "target/committed.o"]] {
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            git.arguments = args
+            git.currentDirectoryURL = tracked
+            git.environment = ["GIT_CONFIG_NOSYSTEM": "1", "HOME": tracked.path]
+            try git.run()
+            git.waitUntilExit()
+            #expect(git.terminationStatus == 0)
+        }
+        let copy = Int(CleanScanner.duplicateFileMinSize) + 4096
+        try write(copy, to: dev.appendingPathComponent("one/copy.bin"), repeating: 9)
+        try write(copy, to: dev.appendingPathComponent("two/copy.bin"), repeating: 9)
+        let cloneRoot = home.appendingPathComponent("clones")
+        try FileManager.default.createDirectory(at: cloneRoot, withIntermediateDirectories: true)
+
+        let reported = OSAllocatedUnfairLock(initialState: [CleanCategoryResult]())
+        let scan = try await CleanScanner.scan(
+            home: home, now: now, devRoots: [dev], processes: [], codeSignCloneRoot: cloneRoot,
+            onCategory: { category in reported.withLock { $0.append(category) } }
+        )
+
+        let order: [CleanCategoryID] = [
+            .userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs,
+            .xcodeDerivedData, .packageCaches, .trash, .localSnapshots, .oldDownloads, .duplicateDownloads,
+            .iosBackups, .mailAttachments, .appLeftovers, .xcodeArchives, .dockerData, .buildArtifacts, .dependencies, .trackedBuildOutput,
+            .largeOldFiles, .duplicateFiles
+        ]
+        #expect(scan.categories.map(\.id) == order)
+        #expect(scan.categories.filter { $0.items.isEmpty }.map(\.id) == [
+            .browserCodeSignClones, .trash, .localSnapshots, .mailAttachments, .appLeftovers, .largeOldFiles
+        ])
+        let calls = reported.withLock { $0 }
+        #expect(calls.map(\.id).sorted { $0.rawValue < $1.rawValue } == order.sorted { $0.rawValue < $1.rawValue })
+        for category in scan.categories {
+            #expect(calls.first { $0.id == category.id }?.items == category.items)
+        }
+    }
+
+    @Test
     func careCategoriesFindBackupsArchivesAndDockerData() async throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -366,5 +432,124 @@ struct CleanScannerTests {
         #expect(line(.failed) == "[manual] uv cache clean at /tmp/radix-cache: failed")
         #expect(line(.cancelled) == "[manual] uv cache clean at /tmp/radix-cache: cancelled")
         #expect(line(.timedOut) == "[manual] uv cache clean at /tmp/radix-cache: timed out")
+    }
+}
+
+@Suite @MainActor
+struct CleanModelProgressTests {
+    private func category(_ id: CleanCategoryID, _ names: String...) -> CleanCategoryResult {
+        CleanCategoryResult(id: id, items: names.map {
+            CleanItem(url: URL(fileURLWithPath: "/tmp/radix-progress/\($0)"), name: $0, allocatedSize: 1_000, modifiedAt: nil, category: id)
+        })
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<500 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(condition())
+    }
+
+    @Test
+    func firstScanShowsCategoriesAsTheyArriveAndARescanWaitsForCompletion() async throws {
+        let (release, releaser) = AsyncStream.makeStream(of: Void.self)
+        let (reached, reach) = AsyncStream.makeStream(of: Void.self)
+        let scans = OSAllocatedUnfairLock(initialState: 0)
+        let first = [category(.userCaches, "a"), category(.duplicateDownloads, "b"), category(.largeOldFiles)]
+        let second = [category(.userCaches, "c"), category(.duplicateDownloads), category(.largeOldFiles)]
+        let model = CleanModel(codeSignCloneRoot: nil) { _, _, _, onCategory in
+            let result = scans.withLock { $0 += 1; return $0 } == 1 ? first : second
+            onCategory?(result[1])
+            onCategory?(result[0])
+            reach.yield()
+            for await _ in release { break }
+            return CleanScanResult(categories: result, runningBuildTools: [])
+        }
+        var reachedScan = reached.makeAsyncIterator()
+
+        model.refresh()
+        try await waitUntil { model.categories.count == 2 }
+        #expect(model.categories.map(\.id) == [.userCaches, .duplicateDownloads])
+        #expect(model.isScanning && model.scannedAt == nil)
+        #expect(model.estimatedSize(for: .userCaches) == nil)
+        #expect(model.estimatedSize(for: first[0].items[0]) == nil)
+        #expect(model.selectedFreedSize == nil)
+        releaser.yield()
+        try await waitUntil { !model.isScanning }
+        #expect(model.categories.map(\.id) == first.map(\.id))
+        #expect(model.estimatedSize(for: .userCaches) == 0)
+
+        _ = await reachedScan.next()
+        model.refresh()
+        _ = await reachedScan.next()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.categories.flatMap(\.items).map(\.name) == ["a", "b"])
+        releaser.yield()
+        try await waitUntil { !model.isScanning }
+        #expect(model.categories.flatMap(\.items).map(\.name) == ["c"])
+    }
+
+    @Test
+    func partialFromAReplacedScanIsIgnored() async throws {
+        let (release, releaser) = AsyncStream.makeStream(of: Void.self)
+        let (reached, reach) = AsyncStream.makeStream(of: Void.self)
+        // Separate streams: cancelling the first scan ends its stream.
+        let (firstRelease, _) = AsyncStream.makeStream(of: Void.self)
+        let firstOnCategory = OSAllocatedUnfairLock<(@Sendable (CleanCategoryResult) -> Void)?>(initialState: nil)
+        let scans = OSAllocatedUnfairLock(initialState: 0)
+        let stale = category(.buildArtifacts, "old")
+        let fresh = category(.userCaches, "new")
+        let model = CleanModel(codeSignCloneRoot: nil) { _, _, _, onCategory in
+            if scans.withLock({ $0 += 1; return $0 }) == 1 {
+                firstOnCategory.withLock { $0 = onCategory }
+                reach.yield()
+                for await _ in firstRelease { break }
+                throw CancellationError()
+            }
+            onCategory?(fresh)
+            // The replaced first scan reports a category after this scan started.
+            firstOnCategory.withLock { $0 }?(stale)
+            reach.yield()
+            for await _ in release { break }
+            return CleanScanResult(categories: [fresh], runningBuildTools: [])
+        }
+        var reachedScan = reached.makeAsyncIterator()
+
+        model.refresh()
+        _ = await reachedScan.next()
+        model.refresh()
+        _ = await reachedScan.next()
+        try await waitUntil { !model.categories.isEmpty }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.categories.map(\.id) == [.userCaches])
+        releaser.yield()
+        try await waitUntil { !model.isScanning }
+        #expect(model.categories.map(\.id) == [.userCaches])
+    }
+
+    @Test
+    func partialAfterACompleteResultIsIgnored() async throws {
+        let (release, releaser) = AsyncStream.makeStream(of: Void.self)
+        let (reached, reach) = AsyncStream.makeStream(of: Void.self)
+        let deliver = OSAllocatedUnfairLock<(@Sendable (CleanCategoryResult) -> Void)?>(initialState: nil)
+        let complete = [category(.userCaches, "a")]
+        let model = CleanModel(codeSignCloneRoot: nil) { _, _, _, onCategory in
+            deliver.withLock { $0 = onCategory }
+            reach.yield()
+            for await _ in release { break }
+            return CleanScanResult(categories: complete, runningBuildTools: [])
+        }
+        var reachedScan = reached.makeAsyncIterator()
+
+        model.refresh()
+        _ = await reachedScan.next()
+        model.apply(CleanScanResult(categories: complete, runningBuildTools: []))
+        #expect(model.isScanning)
+        let late = try #require(deliver.withLock { $0 })
+        late(category(.duplicateDownloads, "late"))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.categories.map(\.id) == [.userCaches])
+        releaser.yield()
+        try await waitUntil { !model.isScanning }
     }
 }

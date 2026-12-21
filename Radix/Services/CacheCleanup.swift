@@ -1,12 +1,13 @@
+import Darwin
 import Foundation
 
 /// Only fixed argument lists are executable. Never pass a scanned name to a shell.
 nonisolated enum CacheCleanup: Sendable, Equatable {
-    case uv, npm, npx, brew, docker, orbStack
+    case uv, uvPrune, npm, npx, brew, docker, orbStack
 
     var tool: String {
         switch self {
-        case .uv: "uv"
+        case .uv, .uvPrune: "uv"
         case .npm, .npx: "npm"
         case .brew: "brew"
         case .docker, .orbStack: "docker"
@@ -16,11 +17,30 @@ nonisolated enum CacheCleanup: Sendable, Equatable {
     var arguments: [String] {
         switch self {
         case .uv: ["cache", "clean"]
+        case .uvPrune: ["cache", "prune"]
         case .npm: ["cache", "clean", "--force"]
         case .npx: ["cache", "npx", "rm", "--force"]
         case .brew: ["cleanup", "--prune=all"]
         case .docker, .orbStack: ["builder", "prune", "--force"]
         }
+    }
+
+    /// uv deletes caches of a million files and can take many minutes; the user can cancel it.
+    var timeout: Duration? {
+        switch self {
+        case .uv, .uvPrune: nil
+        case .npm, .npx, .brew, .docker, .orbStack: .seconds(300)
+        }
+    }
+
+    /// Whether another process holds the lock this command would wait for. Every running
+    /// `uv run`/`uvx` (often an MCP server) keeps a shared lock on the uv cache.
+    func isCacheLocked(at cache: URL) -> Bool {
+        guard self == .uv || self == .uvPrune else { return false }
+        let descriptor = open(cache.appendingPathComponent(".lock").path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        return flock(descriptor, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK
     }
 
     var display: String { ([tool] + arguments).joined(separator: " ") }
@@ -74,7 +94,7 @@ nonisolated enum CacheCleanup: Sendable, Equatable {
         if let executable { directories.insert(executable.deletingLastPathComponent().path, at: 0) }
         var env = ["HOME": home, "PATH": directories.joined(separator: ":")]
         switch self {
-        case .uv: env["UV_CACHE_DIR"] = url.path
+        case .uv, .uvPrune: env["UV_CACHE_DIR"] = url.path
         case .npm, .npx: env["npm_config_cache"] = url.deletingLastPathComponent().path
         case .brew:
             env["HOMEBREW_CACHE"] = url.path
@@ -91,22 +111,27 @@ nonisolated struct CacheCleanupExecutor: Sendable {
     enum Result: Equatable, Sendable {
         case completed(gain: Int64?)
         case unavailable, failed, cancelled, timedOut
+        /// Other processes are using the cache, so the tool would only wait for them.
+        case inUse
     }
 
     var resolve: @Sendable (CacheCleanup) -> URL? = { $0.executable() }
-    var freeBytes: @Sendable (URL) -> Int64? = { url in
-        let attributes = try? FileManager.default.attributesOfFileSystem(forPath: url.path)
-        return (attributes?[.systemFreeSize] as? NSNumber)?.int64Value
+    var freeBytes: @Sendable (URL) -> Int64? = { volumeFreeBytes(at: $0) }
+    var run: @Sendable (URL, [String], [String: String], Duration?) async throws -> Int32 = {
+        try await runProcess($0, $1, $2, timeout: $3)
     }
-    var run: @Sendable (URL, [String], [String: String]) async throws -> Int32 = { url, arguments, environment in
-        try await runProcess(url, arguments, environment)
-    }
+    var isCacheLocked: @Sendable (CacheCleanup, URL) -> Bool = { $0.isCacheLocked(at: $1) }
 
     enum ProcessError: Error { case timeout }
 
+    static func volumeFreeBytes(at url: URL) -> Int64? {
+        let attributes = try? FileManager.default.attributesOfFileSystem(forPath: url.path)
+        return (attributes?[.systemFreeSize] as? NSNumber)?.int64Value
+    }
+
     static func runProcess(
         _ executable: URL, _ arguments: [String], _ environment: [String: String],
-        timeout: Duration = .seconds(300)
+        timeout: Duration?
     ) async throws -> Int32 {
         try Task.checkCancellation()
         let process = Process()
@@ -118,10 +143,10 @@ nonisolated struct CacheCleanupExecutor: Sendable {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
-        let deadline = ContinuousClock.now + timeout
+        let deadline = timeout.map { ContinuousClock.now + $0 }
         do {
             while process.isRunning {
-                guard ContinuousClock.now < deadline else { throw ProcessError.timeout }
+                if let deadline, ContinuousClock.now >= deadline { throw ProcessError.timeout }
                 try await Task.sleep(for: .milliseconds(100))
             }
         } catch {
@@ -137,19 +162,21 @@ nonisolated struct CacheCleanupExecutor: Sendable {
         return process.terminationStatus
     }
 
-    func execute(_ item: CleanItem) async -> Result {
+    /// Runs `command`, one of the item's cleanup commands; its main one by default.
+    func execute(_ item: CleanItem, command: CacheCleanup? = nil) async -> Result {
         let liveURL = URL(fileURLWithPath: item.url.path)
-        guard let command = item.cleanupCommand, let executable = resolve(command),
+        guard let command = command ?? item.cleanupCommand, item.cleanupCommands.contains(command), let executable = resolve(command),
               TrashSafetyPolicy.blockReason(for: liveURL.resolvingSymlinksInPath()) == nil,
               (try? liveURL.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == false
         else { return .unavailable }
+        guard !isCacheLocked(command, liveURL) else { return .inUse }
         // The tool may remove the entire cache directory. Measure its parent on the same volume.
         let parent = item.url.deletingLastPathComponent()
         let before = freeBytes(parent)
         let status: Int32
         do {
             try Task.checkCancellation()
-            status = try await run(executable, command.arguments, command.environment(for: item.url, executable: executable))
+            status = try await run(executable, command.arguments, command.environment(for: item.url, executable: executable), command.timeout)
         } catch is CancellationError {
             return .cancelled
         } catch ProcessError.timeout {

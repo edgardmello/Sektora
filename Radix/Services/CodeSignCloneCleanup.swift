@@ -149,20 +149,10 @@ nonisolated enum CodeSignCloneScanner {
     }
 
     private nonisolated static func allocatedSize(of url: URL, tally: inout ReclaimTally?) -> Int64 {
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: url, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in true }
-        ) else { return 0 }
         var total: Int64 = 0
-        while let file = enumerator.nextObject() as? URL {
-            guard let values = try? file.resourceValues(forKeys: Set(keys)) else { continue }
-            // The enumerator never follows links. Calling skipDescendants() here
-            // would skip the rest of the enclosing directory (framework bundles
-            // are full of links) and undercount the clone by ~99%.
-            guard values.isSymbolicLink != true, values.isRegularFile == true else { continue }
-            let size = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
-            total += size
-            tally?.addFile(at: file, allocatedSize: size)
+        CleanTreeWalker.walk(url, tick: {}) { file in
+            total += file.allocatedSize
+            tally?.addFile(file)
         }
         return total
     }
@@ -192,6 +182,7 @@ nonisolated struct CodeSignClonePruneReport: Equatable, Sendable {
     }
 
     var removed: [URL] = []
+    /// Estimated space the removed clones freed, not counting blocks they shared.
     var removedBytes: Int64 = 0
     var skipped: [Skipped] = []
     var failed: [URL] = []
@@ -208,10 +199,8 @@ nonisolated struct CodeSignClonePruneReport: Equatable, Sendable {
 /// regenerable browser copy to the Trash would free nothing.
 nonisolated struct CodeSignCloneRemover: Sendable {
     var processes: @Sendable () -> [SystemProcessInfo] = { SystemProcessList.allProcesses() }
-    var freeBytes: @Sendable (URL) -> Int64? = { url in
-        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey])
-        return values?.volumeAvailableCapacity.map(Int64.init)
-    }
+    // Not `URLResourceValues`: a URL caches them, so "after" would repeat "before".
+    var freeBytes: @Sendable (URL) -> Int64? = { CacheCleanupExecutor.volumeFreeBytes(at: $0) }
     var remove: @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
     var now: @Sendable () -> Date = { Date() }
 
@@ -222,7 +211,7 @@ nonisolated struct CodeSignCloneRemover: Sendable {
         report.freeBefore = freeBytes(root)
         let policy = TrashSafetyPolicy.live()
         for url in urls {
-            guard let clone = CodeSignCloneScanner.validatedClone(at: url, root: root),
+            guard let clone = CodeSignCloneScanner.validatedClone(at: url, root: root, estimatingReclaim: true),
                   !policy.blocksPermanentDeletion(at: clone.url, isDirectory: true)
             else {
                 report.failed.append(url)
@@ -237,7 +226,8 @@ nonisolated struct CodeSignCloneRemover: Sendable {
             do {
                 try remove(clone.url)
                 report.removed.append(clone.url)
-                report.removedBytes += clone.allocatedSize
+                // Read after earlier removals, so blocks shared only with them count here.
+                report.removedBytes += clone.reclaim?.exclusiveBytes ?? 0
             } catch {
                 report.failed.append(clone.url)
             }
