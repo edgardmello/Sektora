@@ -31,8 +31,8 @@ struct CleanScannerTests {
     @Test
     func mapsEveryCategoryToItsRiskGroup() {
         let safe: [CleanCategoryID] = [.userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs, .xcodeDerivedData, .packageCaches, .buildArtifacts]
-        let review: [CleanCategoryID] = [.oldDownloads, .duplicateDownloads, .largeOldFiles, .duplicateFiles, .dependencies, .trackedBuildOutput]
-        let care: [CleanCategoryID] = [.iosBackups, .xcodeArchives, .dockerData]
+        let review: [CleanCategoryID] = [.trash, .localSnapshots, .oldDownloads, .duplicateDownloads, .largeOldFiles, .duplicateFiles, .dependencies, .trackedBuildOutput]
+        let care: [CleanCategoryID] = [.iosBackups, .mailAttachments, .appLeftovers, .xcodeArchives, .dockerData]
         for id in safe { #expect(id.risk == .safe) }
         for id in review { #expect(id.risk == .review) }
         for id in care { #expect(id.risk == .care) }
@@ -237,7 +237,7 @@ struct CleanScannerTests {
     @Test
     func cancellationStopsHarmlessProcess() async throws {
         let task = Task {
-            try await CacheCleanupExecutor.runProcess(URL(filePath: "/bin/sleep"), ["30"], [:])
+            try await CacheCleanupExecutor.runProcess(URL(filePath: "/bin/sleep"), ["30"], [:], timeout: nil)
         }
         try await Task.sleep(for: .milliseconds(200))
         task.cancel()
@@ -254,14 +254,14 @@ struct CleanScannerTests {
         let scan = try await CleanScanner.scan(home: home)
         let model = CleanModel(executor: CacheCleanupExecutor(
             resolve: { $0 == .brew ? nil : URL(fileURLWithPath: "/fake") },
-            run: { _, _, _ in Issue.record("Unexpected cleanup"); return 1 }
+            run: { _, _, _, _ in Issue.record("Unexpected cleanup"); return 1 }
         ))
         model.apply(scan)
         let items = result(scan.categories, .packageCaches).items
         #expect(items.compactMap(\.cleanupCommand?.display).sorted() == [
             "brew cleanup --prune=all", "npm cache clean --force", "npm cache npx rm --force", "uv cache clean"
         ])
-        #expect(model.availableCommands == [.npm, .npx, .uv])
+        #expect(model.availableCommands == [.npm, .npx, .uv, .uvPrune])
         model.selectAll(in: .packageCaches)
         #expect(model.selectedIDs.isEmpty)
         model.selectedIDs = Set(items.map(\.url))
@@ -284,7 +284,8 @@ struct CleanScannerTests {
         var executor = CacheCleanupExecutor(
             resolve: { _ in nil },
             freeBytes: { _ in ran.withLock { $0 ? 200 : 100 } },
-            run: { executable, arguments, env in
+            run: { executable, arguments, env, timeout in
+                #expect(timeout == nil)
                 #expect(executable.path == "/fake/uv")
                 #expect(arguments == ["cache", "clean"])
                 #expect(env["UV_CACHE_DIR"] == url.path)
@@ -299,7 +300,7 @@ struct CleanScannerTests {
         #expect(await executor.execute(item) == .completed(gain: 0))
         executor.freeBytes = { _ in nil }
         #expect(await executor.execute(item) == .completed(gain: nil))
-        executor.run = { _, _, _ in 1 }
+        executor.run = { _, _, _, _ in 1 }
         #expect(await executor.execute(item) == .failed)
     }
 
@@ -389,12 +390,14 @@ struct CleanScannerTests {
 
         let order: [CleanCategoryID] = [
             .userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs,
-            .xcodeDerivedData, .packageCaches, .oldDownloads, .duplicateDownloads, .iosBackups,
-            .xcodeArchives, .dockerData, .buildArtifacts, .dependencies, .trackedBuildOutput,
+            .xcodeDerivedData, .packageCaches, .trash, .localSnapshots, .oldDownloads, .duplicateDownloads,
+            .iosBackups, .mailAttachments, .appLeftovers, .xcodeArchives, .dockerData, .buildArtifacts, .dependencies, .trackedBuildOutput,
             .largeOldFiles, .duplicateFiles
         ]
         #expect(scan.categories.map(\.id) == order)
-        #expect(scan.categories.filter { $0.items.isEmpty }.map(\.id) == [.browserCodeSignClones, .largeOldFiles])
+        #expect(scan.categories.filter { $0.items.isEmpty }.map(\.id) == [
+            .browserCodeSignClones, .trash, .localSnapshots, .mailAttachments, .appLeftovers, .largeOldFiles
+        ])
         let calls = reported.withLock { $0 }
         #expect(calls.map(\.id).sorted { $0.rawValue < $1.rawValue } == order.sorted { $0.rawValue < $1.rawValue })
         for category in scan.categories {

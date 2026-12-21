@@ -31,11 +31,15 @@ nonisolated enum CleanCategoryID: String, CaseIterable, Sendable {
     case systemLogs
     case xcodeDerivedData
     case packageCaches
+    case trash
+    case localSnapshots
     case oldDownloads
     case duplicateDownloads
     case largeOldFiles
     case duplicateFiles
     case iosBackups
+    case mailAttachments
+    case appLeftovers
     case xcodeArchives
     case dockerData
     case buildArtifacts
@@ -46,9 +50,9 @@ nonisolated enum CleanCategoryID: String, CaseIterable, Sendable {
         switch self {
         case .userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs, .xcodeDerivedData, .packageCaches, .buildArtifacts:
             .safe
-        case .oldDownloads, .duplicateDownloads, .largeOldFiles, .duplicateFiles, .dependencies, .trackedBuildOutput:
+        case .trash, .localSnapshots, .oldDownloads, .duplicateDownloads, .largeOldFiles, .duplicateFiles, .dependencies, .trackedBuildOutput:
             .review
-        case .iosBackups, .xcodeArchives, .dockerData:
+        case .iosBackups, .mailAttachments, .appLeftovers, .xcodeArchives, .dockerData:
             .care
         }
     }
@@ -72,11 +76,25 @@ nonisolated struct CleanItem: Equatable, Identifiable, Sendable {
     let cleanupCommand: CacheCleanup?
     /// For browser clones: why it cannot be removed now (nil = removable).
     let codeSignBlock: CodeSignCloneBlock?
+    /// For the uv cache: estimated space `uv cache prune` frees.
+    var pruneFreedBytes: Int64?
+    /// Every command that can clean this item, the main one first.
+    var cleanupCommands: [CacheCleanup] {
+        cleanupCommand == .uv ? [.uv, .uvPrune] : cleanupCommand.map { [$0] } ?? []
+    }
     var canTrash: Bool {
         cleanupCommand == nil && !deletesPermanently && category != .dockerData && category != .packageCaches
     }
-    /// Regenerable copies removed permanently (the Trash would free nothing).
-    var deletesPermanently: Bool { category == .browserCodeSignClones }
+    /// Removed permanently: for these the Trash would free nothing.
+    var deletesPermanently: Bool {
+        category == .browserCodeSignClones || category == .trash || category == .localSnapshots
+    }
+    /// Application data is chosen one item at a time, never through "Select all".
+    var canBulkSelect: Bool {
+        canTrash && category != .appLeftovers && !url.path.contains("/Library/Application Support/")
+    }
+    /// macOS does not report how much space a snapshot holds.
+    var hasKnownSize: Bool { category != .localSnapshots }
 
     nonisolated init(
         url: URL, name: String, allocatedSize: Int64, modifiedAt: Date?,
@@ -112,6 +130,25 @@ nonisolated struct CleanScanResult: Sendable {
     let runningBuildTools: [String]
     /// Space each item frees, measured during the scan. Docker data has no estimate.
     var reclaim: CleanReclaimIndex = .empty
+    /// Categories with a folder macOS did not let the scan read.
+    var unreadable: Set<CleanCategoryID> = []
+    /// Browsers open during the scan; they write their caches again right away.
+    var runningBrowsers: [String] = []
+}
+
+/// What a scan reads from the system rather than from the home folder.
+nonisolated struct CleanSystemSources: Sendable {
+    /// Trash folders besides the one in the home folder.
+    var otherTrashFolders: @Sendable () -> [URL] = { [] }
+    var snapshotDates: @Sendable () -> [String] = { [] }
+    /// Nil when the installed apps are unknown, which lists no leftovers.
+    var leftovers: @Sendable () -> AppLeftovers? = { nil }
+
+    static let live = CleanSystemSources(
+        otherTrashFolders: { Array(TrashFolders.live().dropFirst()) },
+        snapshotDates: { LocalSnapshots.liveDates() },
+        leftovers: { AppLeftovers.live() }
+    )
 }
 
 /// Scans well-known regenerable and personal data locations and groups them
@@ -131,14 +168,15 @@ nonisolated enum CleanScanner {
     /// files are never hashed across developer roots.
     nonisolated static let duplicateFileMinSize: Int64 = 1 * 1024 * 1024
 
+    /// Smaller Mail attachments free too little to review one by one.
+    nonisolated static let mailAttachmentMinSize: Int64 = 1 * 1024 * 1024
+
     /// Cache folders under ~/Library/Caches that belong to dedicated
     /// categories (browsers, package managers) and must not be double-counted
     /// in user caches.
     nonisolated static let reservedCachePrefixes = [
-        "Google/Chrome", "com.apple.Safari", "Firefox", "BraveSoftware",
-        "company.thebrowser.Browser", "com.microsoft.edgemac",
         "Yarn", "Homebrew", "pip"
-    ]
+    ] + BrowserCacheLocations.cacheFolders
 
     private nonisolated static let packageCachePaths = [
         ".npm/_cacache", ".npm/_npx", ".cache/uv", ".bun/install/cache",
@@ -159,8 +197,8 @@ nonisolated enum CleanScanner {
     /// The order of `CleanScanResult.categories`, whichever group finishes first.
     nonisolated static let categoryOrder: [CleanCategoryID] = [
         .userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs,
-        .xcodeDerivedData, .packageCaches, .oldDownloads, .duplicateDownloads, .iosBackups,
-        .xcodeArchives, .dockerData, .buildArtifacts, .dependencies, .trackedBuildOutput,
+        .xcodeDerivedData, .packageCaches, .trash, .localSnapshots, .oldDownloads, .duplicateDownloads,
+        .iosBackups, .mailAttachments, .appLeftovers, .xcodeArchives, .dockerData, .buildArtifacts, .dependencies, .trackedBuildOutput,
         .largeOldFiles, .duplicateFiles
     ]
 
@@ -175,6 +213,7 @@ nonisolated enum CleanScanner {
         devRoots: [URL] = [],
         processes: [SystemProcessInfo]? = nil,
         codeSignCloneRoot: URL? = nil,
+        sources: CleanSystemSources = .init(),
         progress: (@Sendable (Int) -> Void)? = nil,
         onCategory: (@Sendable (CleanCategoryResult) -> Void)? = nil
     ) async throws -> CleanScanResult {
@@ -189,9 +228,10 @@ nonisolated enum CleanScanner {
 
         async let library = libraryCategories(
             home: home, now: now, processes: processes, codeSignCloneRoot: codeSignCloneRoot,
-            scanXDG: scanXDG, packagePaths: packagePaths, vmRoots: (vms, orbData), tick: counter.tick(),
-            onCategory: onCategory
+            scanXDG: scanXDG, packagePaths: packagePaths, vmRoots: (vms, orbData), sources: sources,
+            tick: counter.tick(), onCategory: onCategory
         )
+        async let system = systemCategories(home: home, sources: sources, tick: counter.tick(), onCategory: onCategory)
         async let downloads = downloadCategories(home: home, now: now, tick: counter.tick(), onCategory: onCategory)
         async let builds = buildCategories(
             devRoots: devRoots, processes: processes, exclusions: exclusions, counter: counter, onCategory: onCategory
@@ -220,7 +260,7 @@ nonisolated enum CleanScanner {
         personal.add(CleanCategoryResult(id: .duplicateFiles, items: duplicateFiles))
         personal.reclaims = personalReclaims
 
-        let groups = [try await library, downloadGroup, buildGroup.group, personal]
+        let groups = [try await library, try await system, downloadGroup, buildGroup.group, personal]
         let byID = Dictionary(uniqueKeysWithValues: groups.flatMap(\.categories).map { ($0.id, $0) })
         let results = categoryOrder.compactMap { byID[$0] }
         var reclaims: [URL: ItemReclaim] = [:]
@@ -232,7 +272,9 @@ nonisolated enum CleanScanner {
         let listed = Set(results.lazy.flatMap(\.items).map(\.url))
         return CleanScanResult(
             categories: results, runningBuildTools: buildGroup.runningTools,
-            reclaim: CleanReclaimIndex(reclaims.filter { listed.contains($0.key) })
+            reclaim: CleanReclaimIndex(reclaims.filter { listed.contains($0.key) }),
+            unreadable: unreadableCategories(home: home, trashFolders: sources.otherTrashFolders()),
+            runningBrowsers: BrowserCacheLocations.running(in: processes ?? SystemProcessList.allProcesses())
         )
     }
 
@@ -282,7 +324,8 @@ nonisolated enum CleanScanner {
 
     private nonisolated static func libraryCategories(
         home: URL, now: Date, processes: [SystemProcessInfo]?, codeSignCloneRoot: URL?,
-        scanXDG: Bool, packagePaths: [String], vmRoots: (docker: URL, orbStack: URL), tick: () throws -> Void,
+        scanXDG: Bool, packagePaths: [String], vmRoots: (docker: URL, orbStack: URL),
+        sources: CleanSystemSources, tick: () throws -> Void,
         onCategory: (@Sendable (CleanCategoryResult) -> Void)?
     ) throws -> ScanGroup {
         var group = ScanGroup(onCategory: onCategory)
@@ -326,11 +369,15 @@ nonisolated enum CleanScanner {
         }
         group.add(CleanCategoryResult(id: .xdgCaches, items: sorted(xdgItems)))
 
-        // Browser caches: one item per browser cache root.
+        // Data of uninstalled apps. Listed before browser caches, which may lie inside.
+        let leftoverItems = try leftoverItems(home: home, now: now, leftovers: sources.leftovers(), tick: tick, record: record)
+        group.add(CleanCategoryResult(id: .appLeftovers, items: sorted(leftoverItems)))
+
+        // Browser caches: one item per cache folder.
         var browserItems: [CleanItem] = []
-        for prefix in reservedCachePrefixes.prefix(6) {
-            let root = caches.appendingPathComponent(prefix)
-            if let item = try makeItem(root, category: .browserCaches, tick: tick, record: record) {
+        for (url, name) in BrowserCacheLocations.candidates(home: home)
+        where !leftoverItems.contains(where: { url.path.hasPrefix($0.url.path + "/") }) {
+            if let item = try makeItem(url, name: name, category: .browserCaches, tick: tick, record: record) {
                 browserItems.append(item)
             }
         }
@@ -350,7 +397,8 @@ nonisolated enum CleanScanner {
             default: nil
             }
             let root = home.appendingPathComponent(path)
-            if let item = try makeItem(root, category: .packageCaches, command: command, tick: tick, record: record) {
+            if var item = try makeItem(root, category: .packageCaches, command: command, tick: tick, record: record) {
+                if command == .uv { item.pruneFreedBytes = try UvCachePrune.freedBytes(in: root, tick: tick) }
                 packageItems.append(item)
             }
         }
@@ -387,6 +435,93 @@ nonisolated enum CleanScanner {
         group.add(CleanCategoryResult(id: .dockerData, items: sorted(dockerItems)))
         group.reclaims = reclaims
         return group
+    }
+
+    /// The Trash, local snapshots and Mail attachments.
+    private nonisolated static func systemCategories(
+        home: URL, sources: CleanSystemSources, tick: () throws -> Void,
+        onCategory: (@Sendable (CleanCategoryResult) -> Void)?
+    ) throws -> ScanGroup {
+        var group = ScanGroup(onCategory: onCategory)
+        var reclaims: [URL: ItemReclaim] = [:]
+        let record: (URL, ItemReclaim) -> Void = { reclaims[$0] = $1 }
+
+        var trashItems: [CleanItem] = []
+        for folder in [home.appendingPathComponent(".Trash")] + sources.otherTrashFolders() {
+            // Hidden files count: emptying the Trash removes them too.
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            for name in names where name != ".DS_Store" {
+                if let item = try makeItem(folder.appendingPathComponent(name), category: .trash, tick: tick, record: record) {
+                    trashItems.append(item)
+                }
+            }
+        }
+        group.add(CleanCategoryResult(id: .trash, items: sorted(trashItems)))
+
+        let snapshots = sources.snapshotDates().sorted(by: >).map { date in
+            CleanItem(
+                url: URL(fileURLWithPath: "/System/Volumes/Data/com.apple.TimeMachine.\(date).local", isDirectory: false),
+                name: date, allocatedSize: 0, modifiedAt: LocalSnapshots.date(from: date), category: .localSnapshots
+            )
+        }
+        group.add(CleanCategoryResult(id: .localSnapshots, items: snapshots))
+
+        // Attachments opened in Mail are copied to Mail Downloads; received ones stay
+        // in each mailbox's "Attachments" folders, listed file by file.
+        let library = home.appendingPathComponent("Library")
+        let downloads = library.appendingPathComponent("Containers/com.apple.mail/Data/Library/Mail Downloads")
+        var mailItems = try directoryCategory(.mailAttachments, roots: [downloads], tick: tick, record: record).items
+        try CleanTreeWalker.walk(library.appendingPathComponent("Mail"), tick: tick) { file in
+            guard file.allocatedSize >= mailAttachmentMinSize else { return }
+            let url = file.url
+            guard url.pathComponents.contains("Attachments") else { return }
+            mailItems.append(fileItem(
+                FileRecord(url: url, size: file.allocatedSize, modifiedAt: file.modifiedAt),
+                category: .mailAttachments, record: record
+            ))
+        }
+        group.add(CleanCategoryResult(id: .mailAttachments, items: sorted(mailItems)))
+        group.reclaims = reclaims
+        return group
+    }
+
+    /// Folders in `~/Library` named after an uninstalled app and unchanged for a while.
+    private nonisolated static func leftoverItems(
+        home: URL, now: Date, leftovers: AppLeftovers?, tick: () throws -> Void, record: (URL, ItemReclaim) -> Void
+    ) throws -> [CleanItem] {
+        guard let leftovers else { return [] }
+        let cutoff = now.addingTimeInterval(-AppLeftovers.minimumAge)
+        var items: [CleanItem] = []
+        for folder in AppLeftovers.folders {
+            for child in immediateChildren(of: home.appendingPathComponent("Library").appendingPathComponent(folder)) {
+                // Loose files are often plug-in licenses. Docker data has its own category.
+                guard (try? child.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true,
+                      let id = leftovers.uninstalledID(forFolderNamed: child.lastPathComponent),
+                      !id.lowercased().hasPrefix("com.docker."),
+                      let item = try makeItem(child, category: .appLeftovers, tick: tick, record: record),
+                      let modifiedAt = item.modifiedAt, modifiedAt < cutoff else { continue }
+                items.append(item)
+            }
+        }
+        return items
+    }
+
+    private nonisolated static func unreadableCategories(home: URL, trashFolders: [URL]) -> Set<CleanCategoryID> {
+        func isDenied(_ url: URL) -> Bool {
+            do {
+                _ = try FileManager.default.contentsOfDirectory(atPath: url.path)
+                return false
+            } catch {
+                return (error as? CocoaError)?.code == .fileReadNoPermission
+            }
+        }
+        let library = home.appendingPathComponent("Library")
+        var denied: Set<CleanCategoryID> = []
+        if isDenied(home.appendingPathComponent(".Trash")) || trashFolders.contains(where: isDenied) { denied.insert(.trash) }
+        if isDenied(library.appendingPathComponent("Application Support/MobileSync/Backup")) { denied.insert(.iosBackups) }
+        if BrowserCacheLocations.chromiumFolders(home: home).contains(where: isDenied) { denied.insert(.browserCaches) }
+        if isDenied(library.appendingPathComponent("Mail")) { denied.insert(.mailAttachments) }
+        return denied
     }
 
     private nonisolated static func downloadCategories(
@@ -486,6 +621,7 @@ nonisolated enum CleanScanner {
     /// does not shrink the image).
     private nonisolated static func makeItem(
         _ url: URL,
+        name: String? = nil,
         category: CleanCategoryID,
         command: CacheCleanup? = nil,
         tick: () throws -> Void,
@@ -498,7 +634,7 @@ nonisolated enum CleanScanner {
             let size = allocatedFileSize(url)
             guard size > 0 else { return nil }
             if category != .dockerData { recordFile(url, size: size, record) }
-            return CleanItem(url: url, name: url.lastPathComponent, allocatedSize: size, modifiedAt: values.contentModificationDate, category: category, cleanupCommand: command)
+            return CleanItem(url: url, name: name ?? url.lastPathComponent, allocatedSize: size, modifiedAt: values.contentModificationDate, category: category, cleanupCommand: command)
         }
         var tally: ReclaimTally? = category == .dockerData ? nil : ReclaimTally()
         var total: Int64 = 0
@@ -512,7 +648,7 @@ nonisolated enum CleanScanner {
         }
         guard total > 0 else { return nil }
         if let tally { record(url, tally.finish()) }
-        return CleanItem(url: url, name: url.lastPathComponent, allocatedSize: total, modifiedAt: newest, category: category, cleanupCommand: command)
+        return CleanItem(url: url, name: name ?? url.lastPathComponent, allocatedSize: total, modifiedAt: newest, category: category, cleanupCommand: command)
     }
 
     private nonisolated static func allocatedFileSize(_ url: URL) -> Int64 {

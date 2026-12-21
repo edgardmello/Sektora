@@ -48,8 +48,18 @@ nonisolated struct CleanupActivityLog: Sendable {
         case .failed: "failed"
         case .cancelled: "cancelled"
         case .timedOut: "timed out"
+        case .inUse: "not run, cache in use by other processes"
         }
         return "[manual] \(command.display) at \(url.path): \(outcome)"
+    }
+
+    /// Log lines for one confirmed permanent deletion (Trash contents or snapshots).
+    nonisolated static func lines(for report: PermanentDeletionReport) -> [String] {
+        ["[manual] deleted permanently: \(report.removed.count) items, failed \(report.failed.count), "
+            + "estimated \(report.estimatedBytes) B, free before \(report.freeBefore.map(String.init) ?? "?") B, "
+            + "free after \(report.freeAfter.map(String.init) ?? "?") B"]
+            + report.removed.map { "  deleted \($0.path)" }
+            + report.failed.map { "  failed \($0.path)" }
     }
 
     /// Log lines for items the Clean tool moved to the Trash.

@@ -51897,6 +51897,1225 @@
           }
         }
       }
+    },
+    "%lld items could not be moved to the Trash.": {
+      "comment": "Clean result: how many selected items could not be moved to the Trash.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Objekte konnten nicht in den Papierkorb bewegt werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld items could not be moved to the Trash."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudieron mover %lld elementos a la papelera."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld éléments n’ont pas pu être placés dans la corbeille."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile spostare %lld elementi nel Cestino."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld項目をゴミ箱に入れられませんでした。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось переместить в Корзину объектов: %lld."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个项目无法移到废纸篓。"
+          }
+        }
+      }
+    },
+    "Checked, nothing found: %@": {
+      "comment": "Clean footnote: list of category names the scan checked and found empty.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geprüft, nichts gefunden: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked, nothing found: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revisado, sin resultados: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vérifié, rien trouvé : %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Controllato, niente trovato: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認済み、該当なし: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверено, ничего не найдено: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已检查，未发现内容：%@"
+          }
+        }
+      }
+    },
+    "macOS did not let Sektora read: %@. Allow Full Disk Access and scan again.": {
+      "comment": "Clean warning: list of category names the scan could not read.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS hat Sektora das Lesen verweigert: %@. Erlaube Festplattenvollzugriff und scanne erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS did not let Sektora read: %@. Allow Full Disk Access and scan again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS no permitió que Sektora leyera: %@. Permite el acceso total al disco y vuelve a escanear."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS n’a pas autorisé Sektora à lire : %@. Autorisez l’accès complet au disque, puis relancez l’analyse."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS non ha consentito a Sektora di leggere: %@. Consenti l’accesso completo al disco ed esegui di nuovo la scansione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOSにより読み取れませんでした: %@。フルディスクアクセスを許可して再スキャンしてください。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS не разрешила Sektora прочитать: %@. Разрешите полный доступ к диску и повторите сканирование."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 不允许 Sektora 读取：%@。请允许完全磁盘访问权限，然后重新扫描。"
+          }
+        }
+      }
+    },
+    "Delete…": {
+      "comment": "Row button that asks before permanently deleting one Trash item or snapshot.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Löschen …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminar…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elimina…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除…"
+          }
+        }
+      }
+    },
+    "Remove unused": {
+      "comment": "uv cache button: runs uv cache prune, which keeps packages that can still be reused.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unbenutztes entfernen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove unused"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminar lo no usado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer l’inutilisé"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rimuovi inutilizzati"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未使用分を削除"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить неиспользуемое"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除未使用内容"
+          }
+        }
+      }
+    },
+    "Remove everything": {
+      "comment": "uv cache button: runs uv cache clean, which empties the cache.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alles entfernen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove everything"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminar todo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tout supprimer"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rimuovi tutto"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて削除"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить всё"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除全部"
+          }
+        }
+      }
+    },
+    "size unknown": {
+      "comment": "Shown instead of a size for snapshots, because macOS does not report it.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Größe unbekannt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "size unknown"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tamaño desconocido"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "taille inconnue"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dimensione sconosciuta"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイズ不明"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "размер неизвестен"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大小未知"
+          }
+        }
+      }
+    },
+    "Files in the Trash still take up space until they are deleted. This includes the Trash of other connected disks.": {
+      "comment": "Explanation of the Trash category in the clean tool.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dateien im Papierkorb belegen weiter Speicherplatz, bis sie gelöscht werden. Dazu zählt auch der Papierkorb anderer verbundener Festplatten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files in the Trash still take up space until they are deleted. This includes the Trash of other connected disks."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los archivos de la papelera siguen ocupando espacio hasta que se eliminan. Incluye la papelera de otros discos conectados."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les fichiers de la corbeille occupent de l’espace jusqu’à leur suppression. Cela inclut la corbeille des autres disques connectés."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I file nel Cestino occupano spazio finché non vengono eliminati. È incluso il Cestino degli altri dischi collegati."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゴミ箱内のファイルは削除するまで容量を使います。接続中のほかのディスクのゴミ箱も含みます。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Файлы в Корзине занимают место, пока не будут удалены. Сюда входит и Корзина других подключённых дисков."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "废纸篓中的文件在删除之前仍占用空间。这也包括其他已连接磁盘的废纸篓。"
+          }
+        }
+      }
+    },
+    "Snapshots keep recently deleted data on this disk. macOS removes them by itself when space runs low; backups on your backup disk are not affected.": {
+      "comment": "Explanation of the local Time Machine snapshots category.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schnappschüsse behalten kürzlich gelöschte Daten auf dieser Festplatte. macOS entfernt sie bei Platzmangel selbst; Backups auf deinem Backup-Volume sind nicht betroffen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snapshots keep recently deleted data on this disk. macOS removes them by itself when space runs low; backups on your backup disk are not affected."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las instantáneas conservan en este disco datos eliminados recientemente. macOS las borra por sí solo cuando falta espacio; las copias de tu disco de respaldo no se ven afectadas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les instantanés conservent sur ce disque les données récemment supprimées. macOS les supprime de lui-même quand l’espace manque ; les sauvegardes de votre disque de sauvegarde ne sont pas touchées."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le istantanee conservano su questo disco i dati eliminati di recente. macOS le rimuove da solo quando lo spazio scarseggia; i backup sul disco di backup non vengono toccati."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スナップショットは最近削除したデータをこのディスクに残します。容量が不足するとmacOSが自動で削除します。バックアップディスク上のバックアップには影響しません。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Снимки хранят на этом диске недавно удалённые данные. macOS удаляет их сама при нехватке места; копии на диске резервного копирования не затрагиваются."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快照会在此磁盘上保留最近删除的数据。空间不足时 macOS 会自行移除；备份磁盘上的备份不受影响。"
+          }
+        }
+      }
+    },
+    "Attachments of 1 MB or more. Mail can download them again only while the message is still on the server.": {
+      "comment": "Explanation of the Mail attachments category.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anhänge ab 1 MB. Mail kann sie nur erneut laden, solange die Nachricht noch auf dem Server liegt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attachments of 1 MB or more. Mail can download them again only while the message is still on the server."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adjuntos de 1 MB o más. Mail solo puede volver a descargarlos mientras el mensaje siga en el servidor."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pièces jointes de 1 Mo ou plus. Mail ne peut les télécharger à nouveau que si le message est encore sur le serveur."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allegati da 1 MB in su. Mail può scaricarli di nuovo solo finché il messaggio è ancora sul server."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 MB以上の添付ファイルです。メールが再ダウンロードできるのは、メッセージがサーバに残っている場合だけです。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вложения от 1 МБ. Почта сможет загрузить их снова, только пока письмо остаётся на сервере."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 MB 或更大的附件。只有邮件仍在服务器上时，“邮件”才能重新下载它们。"
+          }
+        }
+      }
+    },
+    "Data of apps that were not found on this Mac, unchanged for 30 days. Check each one: the app may be on a disk that is not connected.": {
+      "comment": "Explanation of the uninstalled app leftovers category.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daten von Apps, die auf diesem Mac nicht gefunden wurden, seit 30 Tagen unverändert. Prüfe jeden Eintrag: Die App kann auf einer nicht verbundenen Festplatte liegen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Data of apps that were not found on this Mac, unchanged for 30 days. Check each one: the app may be on a disk that is not connected."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Datos de apps que no se encontraron en este Mac, sin cambios en 30 días. Revisa cada uno: la app puede estar en un disco no conectado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Données d’apps introuvables sur ce Mac, inchangées depuis 30 jours. Vérifiez chacune : l’app peut se trouver sur un disque non connecté."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dati di app non trovate su questo Mac, invariati da 30 giorni. Controlla ogni voce: l’app potrebbe trovarsi su un disco non collegato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacで見つからないアプリのデータで、30日間変更がありません。アプリが未接続のディスクにある可能性もあるため、1つずつ確認してください。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Данные приложений, не найденных на этом Mac, без изменений 30 дней. Проверьте каждое: приложение может быть на неподключённом диске."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此 Mac 上未找到其 App、且 30 天未更改的数据。请逐一检查：App 可能位于未连接的磁盘上。"
+          }
+        }
+      }
+    },
+    "Quit %@ first: an open browser writes its cache again.": {
+      "comment": "Browser caches warning: list of browsers that are running.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beende zuerst %@: Ein geöffneter Browser schreibt seinen Cache erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit %@ first: an open browser writes its cache again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cierra primero %@: un navegador abierto vuelve a escribir su caché."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quittez d’abord %@ : un navigateur ouvert réécrit son cache."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiudi prima %@: un browser aperto riscrive la propria cache."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先に%@を終了してください。開いているブラウザはキャッシュを書き直します。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сначала завершите %@: открытый браузер снова записывает кэш."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先退出 %@：打开的浏览器会重新写入缓存。"
+          }
+        }
+      }
+    },
+    "Delete all snapshots…": {
+      "comment": "Button that asks before deleting every local Time Machine snapshot.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Schnappschüsse löschen …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all snapshots…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminar todas las instantáneas…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer tous les instantanés…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elimina tutte le istantanee…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのスナップショットを削除…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить все снимки…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除所有快照…"
+          }
+        }
+      }
+    },
+    "Empty Trash (%@)…": {
+      "comment": "Button that asks before permanently deleting every Trash item: total size.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Papierkorb entleeren (%@) …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empty Trash (%@)…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vaciar papelera (%@)…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vider la corbeille (%@)…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vuota il Cestino (%@)…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゴミ箱を空にする（%@）…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить Корзину (%@)…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清倒废纸篓（%@）…"
+          }
+        }
+      }
+    },
+    "Delete %lld local snapshots?": {
+      "comment": "Confirmation title for deleting local Time Machine snapshots.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld lokale Schnappschüsse löschen?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete %lld local snapshots?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Eliminar %lld instantáneas locales?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer %lld instantanés locaux ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminare %lld istantanee locali?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld個のローカルスナップショットを削除しますか?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить локальные снимки (%lld)?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除 %lld 个本地快照？"
+          }
+        }
+      }
+    },
+    "Delete %lld Trash items permanently?": {
+      "comment": "Confirmation title for permanently deleting Trash items.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Objekte im Papierkorb endgültig löschen?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete %lld Trash items permanently?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Eliminar permanentemente %lld elementos de la papelera?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer définitivement %lld éléments de la corbeille ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminare definitivamente %lld elementi del Cestino?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゴミ箱の%lld項目を完全に削除しますか?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить объекты из Корзины навсегда (%lld)?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "永久删除废纸篓中的 %lld 个项目？"
+          }
+        }
+      }
+    },
+    "You will no longer be able to restore files from these moments without your backup disk. This cannot be undone.": {
+      "comment": "Confirmation message for deleting local Time Machine snapshots.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ohne dein Backup-Volume kannst du Dateien von diesen Zeitpunkten nicht mehr wiederherstellen. Dies kann nicht rückgängig gemacht werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You will no longer be able to restore files from these moments without your backup disk. This cannot be undone."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ya no podrás restaurar archivos de esos momentos sin tu disco de respaldo. Esta acción no se puede deshacer."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous ne pourrez plus restaurer les fichiers de ces moments sans votre disque de sauvegarde. Cette action est irréversible."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Senza il disco di backup non potrai più ripristinare i file di questi momenti. L’operazione non può essere annullata."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックアップディスクがないと、これらの時点のファイルを復元できなくなります。この操作は取り消せません。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Без диска резервного копирования восстановить файлы на эти моменты будет нельзя. Это действие необратимо."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有备份磁盘，将无法再恢复这些时间点的文件。此操作无法撤销。"
+          }
+        }
+      }
+    },
+    "Frees about %@. This cannot be undone.": {
+      "comment": "Confirmation message for permanently deleting Trash items: estimated space freed.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gibt etwa %@ frei. Dies kann nicht rückgängig gemacht werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Frees about %@. This cannot be undone."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Libera aproximadamente %@. Esta acción no se puede deshacer."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Libère environ %@. Cette action est irréversible."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Libera circa %@. L’operazione non può essere annullata."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "約%@を解放します。この操作は取り消せません。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Освободит около %@. Это действие необратимо."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "约释放 %@。此操作无法撤销。"
+          }
+        }
+      }
+    },
+    "Time Machine Local Snapshots": {
+      "comment": "Clean category for local Time Machine snapshots.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lokale Time Machine-Schnappschüsse"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time Machine Local Snapshots"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instantáneas locales de Time Machine"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instantanés locaux Time Machine"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Istantanee locali di Time Machine"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time Machineのローカルスナップショット"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Локальные снимки Time Machine"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "时间机器本地快照"
+          }
+        }
+      }
+    },
+    "Mail Attachments": {
+      "comment": "Clean category for large attachments stored by Mail.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail-Anhänge"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail Attachments"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adjuntos de Mail"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pièces jointes de Mail"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allegati di Mail"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メールの添付ファイル"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вложения Почты"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "邮件附件"
+          }
+        }
+      }
+    },
+    "Uninstalled App Leftovers": {
+      "comment": "Clean category for data of apps that are no longer installed.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reste deinstallierter Apps"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uninstalled App Leftovers"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restos de apps desinstaladas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restes d’apps désinstallées"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Residui di app disinstallate"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除済みアプリの残存データ"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Остатки удалённых приложений"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已卸载 App 的残留"
+          }
+        }
+      }
+    },
+    "The uv cache is in use by running uv processes, such as MCP servers in AI apps. Quit those apps and try again.": {
+      "comment": "Result when a uv cache cleanup did not run because other processes hold the cache.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der uv-Cache wird von laufenden uv-Prozessen verwendet, etwa MCP-Servern in KI-Apps. Beende diese Apps und versuche es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The uv cache is in use by running uv processes, such as MCP servers in AI apps. Quit those apps and try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La caché de uv está en uso por procesos de uv, como servidores MCP de apps de IA. Cierra esas apps e inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le cache uv est utilisé par des processus uv en cours, comme les serveurs MCP d’apps d’IA. Quittez ces apps et réessayez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La cache di uv è in uso da processi uv attivi, come i server MCP delle app di IA. Chiudi quelle app e riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uvのキャッシュは、AIアプリのMCPサーバなど実行中のuvプロセスが使用中です。それらのアプリを終了してやり直してください。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кэш uv занят работающими процессами uv, например MCP-серверами ИИ-приложений. Завершите эти приложения и повторите попытку."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uv 缓存正被运行中的 uv 进程使用，例如 AI App 中的 MCP 服务器。请退出这些 App 后重试。"
+          }
+        }
+      }
+    },
+    "Deleted %1$lld items, %2$lld failed. Free space gained: %3$@": {
+      "comment": "Result of a permanent deletion: deleted count, failed count and measured free space gained.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld Objekte gelöscht, %2$lld fehlgeschlagen. Gewonnener Speicherplatz: %3$@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted %1$lld items, %2$lld failed. Free space gained: %3$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld elementos eliminados, %2$lld con error. Espacio libre ganado: %3$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld éléments supprimés, %2$lld en échec. Espace libre gagné : %3$@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld elementi eliminati, %2$lld non riusciti. Spazio libero guadagnato: %3$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld項目を削除、%2$lld項目は失敗。増えた空き容量: %3$@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалено: %1$lld, с ошибкой: %2$lld. Освобождено: %3$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已删除 %1$lld 个项目，%2$lld 个失败。增加的可用空间：%3$@"
+          }
+        }
+      }
     }
   }
 }
