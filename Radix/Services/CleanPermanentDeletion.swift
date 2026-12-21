@@ -75,7 +75,8 @@ nonisolated struct PermanentDeletionReport: Equatable, Sendable {
     }
 }
 
-/// Deletes what the Trash cannot hold: the Trash's own contents and local snapshots.
+/// Deletes what the Trash cannot hold: the Trash's own contents, local
+/// snapshots and Spotlight journals.
 nonisolated struct PermanentDeleter: Sendable {
     var trashFolders: @Sendable () -> [URL] = { TrashFolders.live() }
     var freeBytes: @Sendable (URL) -> Int64? = { CacheCleanupExecutor.volumeFreeBytes(at: $0) }
@@ -99,6 +100,10 @@ nonisolated struct PermanentDeleter: Sendable {
                     && (try? remove(item.url)) != nil
             case .localSnapshots:
                 deleted = await deleteSnapshot(item.name)
+            case .spotlightJournals:
+                deleted = SpotlightJournals.isJournalsFolder(item.url)
+                    && !policy.blocksPermanentDeletion(at: item.url, isDirectory: true)
+                    && (try? remove(item.url)) != nil
             default:
                 deleted = false
             }

@@ -51461,6 +51461,214 @@
         }
       }
     },
+    "Spotlight Index Journals": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spotlight-Index-Journale"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spotlight Index Journals"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diarios del índice de Spotlight"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Journaux d’index Spotlight"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diari dell’indice Spotlight"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spotlightインデックスジャーナル"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Журналы индекса Spotlight"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spotlight 索引日志"
+          }
+        }
+      }
+    },
+    "macOS keeps every Spotlight processing journal instead of replacing the finished one, so this folder grows by the day. Spotlight rebuilds them from your documents.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS behält jedes Spotlight-Verarbeitungsjournal, statt das abgeschlossene zu ersetzen, sodass dieser Ordner täglich wächst. Spotlight erstellt sie aus Ihren Dokumenten neu."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS keeps every Spotlight processing journal instead of replacing the finished one, so this folder grows by the day. Spotlight rebuilds them from your documents."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS conserva cada diario de procesamiento de Spotlight en lugar de reemplazar el terminado, así que esta carpeta crece cada día. Spotlight los vuelve a crear a partir de tus documentos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS conserve chaque journal de traitement Spotlight au lieu de remplacer celui qui est terminé, ce dossier grossit donc jour après jour. Spotlight les recrée à partir de vos documents."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS conserva ogni diario di elaborazione di Spotlight invece di sostituire quello completato, quindi questa cartella cresce di giorno in giorno. Spotlight li ricrea dai tuoi documenti."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOSは処理済みのジャーナルを置き換えるのではなく、すべてのSpotlight処理ジャーナルを保持するため、このフォルダは日々大きくなります。Spotlightは書類からそれらを再構築します。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS хранит каждый журнал обработки Spotlight вместо замены завершённого, поэтому эта папка растёт с каждым днём. Spotlight заново создаёт их из ваших документов."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 会保留每一个 Spotlight 处理日志，而不是替换已完成的日志，因此这个文件夹会日益增大。Spotlight 会根据你的文稿重新生成它们。"
+          }
+        }
+      }
+    },
+    "Delete all journals (%@)…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Journale löschen (%@)…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all journals (%@)…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminar todos los diarios (%@)…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer tous les journaux (%@)…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elimina tutti i diari (%@)…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのジャーナルを削除（%@）…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить все журналы (%@)…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除所有日志（%@）…"
+          }
+        }
+      }
+    },
+    "Delete %lld Spotlight index journals permanently?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Spotlight-Index-Journale dauerhaft löschen?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete %lld Spotlight index journals permanently?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Eliminar permanentemente %lld diarios del índice de Spotlight?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer définitivement %lld journaux d’index Spotlight ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminare definitivamente %lld diari dell’indice Spotlight?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld件のSpotlightインデックスジャーナルを完全に削除しますか？"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить журналы индекса Spotlight (%lld) без возможности восстановления?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "永久删除 %lld 个 Spotlight 索引日志？"
+          }
+        }
+      }
+    },
     "Delete unused copies older than 24 hours every week": {
       "localizations": {
         "de": {

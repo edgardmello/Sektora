@@ -30,7 +30,7 @@ struct CleanScannerTests {
 
     @Test
     func mapsEveryCategoryToItsRiskGroup() {
-        let safe: [CleanCategoryID] = [.userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs, .xcodeDerivedData, .packageCaches, .buildArtifacts]
+        let safe: [CleanCategoryID] = [.userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs, .spotlightJournals, .xcodeDerivedData, .packageCaches, .buildArtifacts]
         let review: [CleanCategoryID] = [.trash, .localSnapshots, .oldDownloads, .duplicateDownloads, .largeOldFiles, .duplicateFiles, .dependencies, .trackedBuildOutput]
         let care: [CleanCategoryID] = [.iosBackups, .mailAttachments, .appLeftovers, .xcodeArchives, .dockerData]
         for id in safe { #expect(id.risk == .safe) }
@@ -389,14 +389,14 @@ struct CleanScannerTests {
         )
 
         let order: [CleanCategoryID] = [
-            .userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs,
+            .userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs, .spotlightJournals,
             .xcodeDerivedData, .packageCaches, .trash, .localSnapshots, .oldDownloads, .duplicateDownloads,
             .iosBackups, .mailAttachments, .appLeftovers, .xcodeArchives, .dockerData, .buildArtifacts, .dependencies, .trackedBuildOutput,
             .largeOldFiles, .duplicateFiles
         ]
         #expect(scan.categories.map(\.id) == order)
         #expect(scan.categories.filter { $0.items.isEmpty }.map(\.id) == [
-            .browserCodeSignClones, .trash, .localSnapshots, .mailAttachments, .appLeftovers, .largeOldFiles
+            .browserCodeSignClones, .spotlightJournals, .trash, .localSnapshots, .mailAttachments, .appLeftovers, .largeOldFiles
         ])
         let calls = reported.withLock { $0 }
         #expect(calls.map(\.id).sorted { $0.rawValue < $1.rawValue } == order.sorted { $0.rawValue < $1.rawValue })

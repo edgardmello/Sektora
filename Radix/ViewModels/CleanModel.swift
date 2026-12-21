@@ -246,7 +246,7 @@ final class CleanModel: ObservableObject {
 
     /// Permanently deletes listed Trash items or snapshots after the user confirmed.
     func deletePermanently(_ items: [CleanItem], readOnly: Bool) async {
-        let listed = Set(categories.lazy.filter { $0.id == .trash || $0.id == .localSnapshots }.flatMap(\.items).map(\.url))
+        let listed = Set(categories.lazy.filter { $0.id == .trash || $0.id == .localSnapshots || $0.id == .spotlightJournals }.flatMap(\.items).map(\.url))
         let items = items.filter { listed.contains($0.url) }
         guard !readOnly, !isScanning, !isCleaning, !items.isEmpty else { return }
         isDeletingPermanently = true

@@ -29,6 +29,7 @@ nonisolated enum CleanCategoryID: String, CaseIterable, Sendable {
     case xdgCaches
     case browserCaches
     case systemLogs
+    case spotlightJournals
     case xcodeDerivedData
     case packageCaches
     case trash
@@ -48,7 +49,7 @@ nonisolated enum CleanCategoryID: String, CaseIterable, Sendable {
 
     nonisolated var risk: CleanRisk {
         switch self {
-        case .userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs, .xcodeDerivedData, .packageCaches, .buildArtifacts:
+        case .userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs, .spotlightJournals, .xcodeDerivedData, .packageCaches, .buildArtifacts:
             .safe
         case .trash, .localSnapshots, .oldDownloads, .duplicateDownloads, .largeOldFiles, .duplicateFiles, .dependencies, .trackedBuildOutput:
             .review
@@ -87,7 +88,7 @@ nonisolated struct CleanItem: Equatable, Identifiable, Sendable {
     }
     /// Removed permanently: for these the Trash would free nothing.
     var deletesPermanently: Bool {
-        category == .browserCodeSignClones || category == .trash || category == .localSnapshots
+        category == .browserCodeSignClones || category == .spotlightJournals || category == .trash || category == .localSnapshots
     }
     /// Application data is chosen one item at a time, never through "Select all".
     var canBulkSelect: Bool {
@@ -196,7 +197,7 @@ nonisolated enum CleanScanner {
 
     /// The order of `CleanScanResult.categories`, whichever group finishes first.
     nonisolated static let categoryOrder: [CleanCategoryID] = [
-        .userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs,
+        .userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs, .spotlightJournals,
         .xcodeDerivedData, .packageCaches, .trash, .localSnapshots, .oldDownloads, .duplicateDownloads,
         .iosBackups, .mailAttachments, .appLeftovers, .xcodeArchives, .dockerData, .buildArtifacts, .dependencies, .trackedBuildOutput,
         .largeOldFiles, .duplicateFiles
@@ -385,6 +386,7 @@ nonisolated enum CleanScanner {
 
         group.add(try directoryCategory(.systemLogs, roots: [home.appendingPathComponent("Library/Logs")], tick: tick, record: record))
         group.add(try directoryCategory(.xcodeDerivedData, roots: [home.appendingPathComponent("Library/Developer/Xcode/DerivedData")], tick: tick, record: record))
+        group.add(try spotlightJournalsCategory(home: home, tick: tick, record: record))
 
         // Package manager caches: each root is a single regenerable item.
         var packageItems: [CleanItem] = []
@@ -522,6 +524,22 @@ nonisolated enum CleanScanner {
         if BrowserCacheLocations.chromiumFolders(home: home).contains(where: isDenied) { denied.insert(.browserCaches) }
         if isDenied(library.appendingPathComponent("Mail")) { denied.insert(.mailAttachments) }
         return denied
+    }
+
+    /// One item per CoreSpotlight pipeline, sized by its `Journals` folder.
+    private nonisolated static func spotlightJournalsCategory(
+        home: URL, tick: () throws -> Void, record: (URL, ItemReclaim) -> Void
+    ) throws -> CleanCategoryResult {
+        var items: [CleanItem] = []
+        for pipeline in immediateChildren(of: SpotlightJournals.root(home)) {
+            if let item = try makeItem(
+                pipeline.appendingPathComponent("Journals"), name: pipeline.lastPathComponent,
+                category: .spotlightJournals, tick: tick, record: record
+            ) {
+                items.append(item)
+            }
+        }
+        return CleanCategoryResult(id: .spotlightJournals, items: sorted(items))
     }
 
     private nonisolated static func downloadCategories(
