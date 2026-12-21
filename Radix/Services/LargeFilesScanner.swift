@@ -20,6 +20,7 @@ nonisolated struct LargeFileEntry: Equatable, Identifiable, Sendable {
 /// symbolic links are skipped; package contents are traversed so large disk
 /// images inside bundles are still reported.
 nonisolated enum LargeFilesScanner {
+    @concurrent
     nonisolated static func scan(
         roots: [URL] = [FileManager.default.homeDirectoryForCurrentUser],
         minimumSize: Int64,
@@ -51,7 +52,11 @@ nonisolated enum LargeFilesScanner {
                     progress?(examined)
                 }
                 guard let values = try? fileURL.resourceValues(forKeys: keys) else { continue }
-                if values.isSymbolicLink == true || (values.isDirectory == true && exclusions.contains(fileURL)) {
+                if values.isSymbolicLink == true {
+                    // The enumerator never follows links; skipDescendants() here would skip the next directory.
+                    continue
+                }
+                if values.isDirectory == true && exclusions.contains(fileURL) {
                     enumerator.skipDescendants()
                     continue
                 }

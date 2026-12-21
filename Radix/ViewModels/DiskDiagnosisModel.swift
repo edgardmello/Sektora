@@ -148,7 +148,9 @@ final class DiskDiagnosisModel: ObservableObject {
         }
     }
 
-    private static func loadSettings(defaults: UserDefaults) -> LowSpaceAlertSettings {
+    /// The saved alert settings; every change is saved at once, so this matches a
+    /// live model's `alertSettings` without instantiating one.
+    static func loadSettings(defaults: UserDefaults = .standard) -> LowSpaceAlertSettings {
         guard let data = defaults.data(forKey: settingsKey),
               let settings = try? JSONDecoder().decode(LowSpaceAlertSettings.self, from: data) else {
             return .defaults

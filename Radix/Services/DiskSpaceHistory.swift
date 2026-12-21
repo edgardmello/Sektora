@@ -32,6 +32,8 @@ nonisolated struct VolumeSpaceReading: Hashable, Sendable {
 }
 
 nonisolated enum DiskSpaceGrouping {
+    static let bootContainerID = "internal-boot-container"
+
     /// Stable identity for a logical disk.
     ///
     /// The boot APFS container shares its free space between the System volume
@@ -44,7 +46,7 @@ nonisolated enum DiskSpaceGrouping {
             && (reading.isRootFileSystem
                 || reading.mountPath == "/"
                 || reading.mountPath.hasPrefix("/System/Volumes/")) {
-            return "internal-boot-container"
+            return bootContainerID
         }
         if let uuid = reading.volumeUUID, !uuid.isEmpty {
             return "vol:\(uuid)"

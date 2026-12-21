@@ -216,7 +216,7 @@ struct AIUsageView: View {
                         .foregroundStyle(.secondary)
                     Text(
                         String(
-                            format: String(localized: "Scanned %@", comment: "AI disk list header: relative time of the last storage measurement."),
+                            format: String(localized: "Scanned %@", comment: "Relative time of the last scan or measurement."),
                             RadixFormatters.date(snapshot.scannedAt)
                         )
                     )
