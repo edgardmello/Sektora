@@ -367,9 +367,17 @@ private enum SettingsResetAction {
     }
 }
 
-private struct CleanSettingsPane: View {
-    private let store = CleanDevRootsStore()
-    @State private var roots: [URL] = CleanDevRootsStore().load()
+struct CleanSettingsPane: View {
+    private let store: CleanDevRootsStore
+    private let fixtureHome: URL?
+    @State private var roots: [URL]
+
+    init(store: CleanDevRootsStore = CleanDevRootsStore(), fixtureHome: URL? = nil) {
+        self.store = store
+        self.fixtureHome = fixtureHome
+        _roots = State(initialValue: store.load())
+    }
+    @State private var suggestions: [URL] = []
     @State private var choosingFolder = false
 
     var body: some View {
@@ -391,15 +399,20 @@ private struct CleanSettingsPane: View {
                         }
                     }
                 }
-                Button("Add Folder…") { choosingFolder = true }
+                Button("Add Folder…") { choosingFolder = true }.disabled(fixtureHome != nil)
+                HStack {
+                    Text("External cache folder")
+                    Spacer()
+                    Text(verbatim: "orca-caches/{uv,npm}").foregroundStyle(.secondary)
+                }
             } header: {
                 Text("Developer Folders")
             } footer: {
-                Text("Sektora scans these folders for regenerable build output (target, .build, dist) and installed dependencies (node_modules, venvs). Everything is moved to the Trash, never deleted directly.")
+                Text("Review generated files separately. Repositories, final products and unverified folders stay protected.")
             }
 
             Section("Suggestions") {
-                ForEach(CleanDevRoots.suggestedRoots(), id: \.path) { suggestion in
+                ForEach(suggestions, id: \.path) { suggestion in
                     let alreadyAdded = roots.contains { $0.path == suggestion.path }
                     Button {
                         add(suggestion)
@@ -416,6 +429,11 @@ private struct CleanSettingsPane: View {
             }
         }
         .formStyle(.grouped)
+        .task {
+            roots = store.load()
+            let home = fixtureHome ?? FileManager.default.homeDirectoryForCurrentUser
+            suggestions = await Task.detached(priority: .utility) { CleanDevRoots.suggestedRoots(home: home) }.value
+        }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             guard case .success(let folder) = result else { return }
             add(folder)

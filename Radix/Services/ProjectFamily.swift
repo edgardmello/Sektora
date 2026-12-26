@@ -11,7 +11,7 @@ nonisolated struct ProjectFamily: Identifiable, Equatable, Sendable {
     let primaryPath: URL?
     let primaryIsUserMarked: Bool
 
-    nonisolated var id: String { remoteNormalized ?? "local:\(primaryPath?.path ?? copies.first?.path.path ?? "")" }
+    nonisolated var id: String { remoteNormalized ?? copies.first.map(ProjectGrouping.localKey) ?? "local:" }
     nonisolated var primary: GitRepositoryFacts? {
         copies.first { $0.path == primaryPath }
     }
@@ -24,19 +24,26 @@ nonisolated struct ProjectFamily: Identifiable, Equatable, Sendable {
 }
 
 nonisolated enum ProjectGrouping {
-    /// Groups facts by normalized remote. Remote-less trees are never merged
-    /// with each other (same name or commit does not prove they are related).
+    /// A verified common Git directory groups local worktrees even without a
+    /// remote. Keep the legacy key for independent clones and user marks.
+    static func localKey(_ fact: GitRepositoryFacts) -> String {
+        if let common = fact.commonDir, fact.kind == .worktree, common.lastPathComponent == ".git" {
+            let root = common.deletingLastPathComponent()
+            return "local:" + (CleanupPreview.safePath(root) ?? root.path)
+        }
+        return "local:" + (CleanupPreview.safePath(fact.path) ?? fact.path.path)
+    }
     nonisolated static func families(
         from facts: [GitRepositoryFacts],
         userPrimaryMarks: [String: URL] = [:]
     ) -> [ProjectFamily] {
         var byRemote: [String: [GitRepositoryFacts]] = [:]
-        var remoteless: [GitRepositoryFacts] = []
+        var remoteless: [String: [GitRepositoryFacts]] = [:]
         for fact in facts {
             if let remote = fact.remoteNormalized {
                 byRemote[remote, default: []].append(fact)
             } else {
-                remoteless.append(fact)
+                remoteless[localKey(fact), default: []].append(fact)
             }
         }
 
@@ -44,8 +51,8 @@ nonisolated enum ProjectGrouping {
         for (remote, copies) in byRemote {
             families.append(makeFamily(remote: remote, copies: copies, userPrimaryMarks: userPrimaryMarks))
         }
-        for fact in remoteless {
-            families.append(makeFamily(remote: nil, copies: [fact], userPrimaryMarks: userPrimaryMarks))
+        for copies in remoteless.values {
+            families.append(makeFamily(remote: nil, copies: copies, userPrimaryMarks: userPrimaryMarks))
         }
         // Larger families first, then by name for stability.
         return families.sorted { lhs, rhs in
@@ -57,7 +64,7 @@ nonisolated enum ProjectGrouping {
     private nonisolated static func makeFamily(
         remote: String?, copies: [GitRepositoryFacts], userPrimaryMarks: [String: URL]
     ) -> ProjectFamily {
-        let key = remote ?? "local:\(copies.first?.path.path ?? "")"
+        let key = remote ?? localKey(copies[0])
         let marked = userPrimaryMarks[key]
         let suggested = suggestPrimary(in: copies)
         let primaryPath = marked.flatMap { mark in copies.contains { $0.path == mark } ? mark : nil } ?? suggested
@@ -65,7 +72,10 @@ nonisolated enum ProjectGrouping {
 
         let names = Array(Set(copies.map { $0.name })).sorted()
         let displayName: String
-        if let primary = copies.first(where: { $0.path == primaryPath }) {
+        if let common = copies.first?.commonDir, common.lastPathComponent == ".git",
+           copies.allSatisfy({ $0.kind == .worktree }) {
+            displayName = common.deletingLastPathComponent().lastPathComponent
+        } else if let primary = copies.first(where: { $0.path == primaryPath }) {
             displayName = primary.name
         } else if let remote {
             displayName = remote.split(separator: "/").last.map(String.init) ?? remote

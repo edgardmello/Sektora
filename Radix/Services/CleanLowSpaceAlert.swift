@@ -15,6 +15,7 @@ nonisolated struct CleanLowSpaceAlert: Hashable, Sendable, Identifiable {
     /// Swap in use, set only for the boot disk and only from `swapNoticeBytes`.
     let swapUsedBytes: Int64?
 
+    var shortfall: Int64 = 0
     var id: String { disk.diskID }
 
     static let maxGains = 3
@@ -31,7 +32,7 @@ nonisolated struct CleanLowSpaceAlert: Hashable, Sendable, Identifiable {
     ) -> [CleanLowSpaceAlert] {
         guard settings.isEnabled else { return [] }
         let low = summaries.filter { summary in
-            guard let threshold = settings.threshold(forInternal: summary.isInternal), threshold > 0 else { return false }
+            guard let threshold = settings.threshold(forInternal: summary.isInternal, diskID: summary.diskID), threshold > 0 else { return false }
             return summary.freeBytes < threshold
         }
         guard !low.isEmpty else { return [] }
@@ -51,7 +52,9 @@ nonisolated struct CleanLowSpaceAlert: Hashable, Sendable, Identifiable {
             CleanLowSpaceAlert(
                 disk: disk,
                 gains: Array((gainsByDisk[disk.diskID] ?? []).sorted { $0.freedBytes > $1.freedBytes }.prefix(maxGains)),
-                swapUsedBytes: disk.diskID == DiskSpaceGrouping.bootContainerID ? swap : nil
+                swapUsedBytes: disk.diskID == DiskSpaceGrouping.bootContainerID ? swap : nil,
+                shortfall: max(0, (settings.threshold(forInternal: disk.isInternal, diskID: disk.diskID) ?? 0)
+                    - disk.freeBytes - disk.immediateBytes)
             )
         }
     }

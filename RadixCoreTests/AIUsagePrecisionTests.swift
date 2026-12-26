@@ -118,9 +118,9 @@ struct AIUsagePrecisionTests {
         // storage (appData) nests models; the total must not double count.
         #expect(tool.totalAllocatedSize >= 8192 + 4096)
         #expect(tool.models.contains { $0.name == "m.gguf" })
-        // Models and caches are reclaimable; the appData root is not.
+        // Local models and their parent are both protected.
         let modelsLoc = try #require(tool.locations.first { $0.category == .models })
-        #expect(AIUsageCleanup.canTrash(modelsLoc, toolRunning: false))
+        #expect(!AIUsageCleanup.canTrash(modelsLoc, toolRunning: false))
         let rootLoc = try #require(tool.locations.first { $0.category == .appData })
         #expect(!AIUsageCleanup.canTrash(rootLoc, toolRunning: false))
     }
@@ -164,7 +164,7 @@ struct AIUsagePrecisionTests {
         #expect(tool.locations.count == 1)
         #expect(tool.locations[0].category == .models)
         #expect(tool.models.contains { $0.name == "model.gguf" })
-        #expect(AIUsageCleanup.canTrash(tool.locations[0], toolRunning: false))
+        #expect(!AIUsageCleanup.canTrash(tool.locations[0], toolRunning: false))
     }
 
     @Test func lmStudioConfigParsesDownloadsFolder() throws {
@@ -206,5 +206,29 @@ struct AIUsagePrecisionTests {
         let tool = try #require(snapshot.tools.first { $0.id == "lmstudio" })
         #expect(tool.locations.contains { $0.category == .models && $0.url.path == models.standardizedFileURL.path })
         #expect(tool.models.contains { $0.name == "m.gguf" })
+    }
+}
+
+extension AIUsagePrecisionTests {
+    @Test func missingExplicitModelRootIsReportedAsAnIncompleteScan() async throws {
+        let home = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let environment = ["OLLAMA_MODELS": home.appending(path: "absent").path]
+        let scan = try await AIUsageScanner.scan(home: home, processes: [], environment: environment)
+        #expect(scan.isIncomplete)
+        #expect(AIUsageCleanup.reclaimableLocations(of: scan).isEmpty)
+    }
+
+    @Test func nestedCustomCatalogsReportEachModelOnce() async throws {
+        let home = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let catalog = home.appending(path: "custom")
+        let author = catalog.appending(path: "author")
+        try FileManager.default.createDirectory(at: author, withIntermediateDirectories: true)
+        try Data([1]).write(to: author.appending(path: "model.GGUF"))
+        let scan = try await AIUsageScanner.scan(home: home, processes: [], environment: [:], customPaths: [author, catalog])
+        let tool = try #require(scan.tools.first { $0.id == "custom" })
+        #expect(tool.models.map(\.name) == ["author/model.GGUF"])
+        #expect(tool.locations.first { $0.url.path == catalog.path }?.fileCount == 1)
     }
 }

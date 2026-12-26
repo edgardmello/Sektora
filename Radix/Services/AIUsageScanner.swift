@@ -6,6 +6,8 @@ nonisolated struct AIUsageLocation: Equatable, Identifiable, Sendable {
     let category: AIUsageCategory
     let allocatedSize: Int64
     let fileCount: Int
+    var preview: CleanupPreview?
+    var isIncomplete = false
 
     nonisolated init(toolID: String, url: URL, category: AIUsageCategory, allocatedSize: Int64, fileCount: Int) {
         self.toolID = toolID
@@ -90,14 +92,20 @@ nonisolated struct AIUsageSnapshot: Equatable, Sendable {
     /// MCP servers that do not belong to a catalog tool.
     let mcpProcesses: [AIRunningProcess]
 
-    nonisolated init(tools: [AIToolUsage], scannedAt: Date, mcpProcesses: [AIRunningProcess] = []) {
+    let reclaim: CleanReclaimIndex
+    let isIncomplete: Bool
+
+    nonisolated init(tools: [AIToolUsage], scannedAt: Date, mcpProcesses: [AIRunningProcess] = [],
+                     reclaim: CleanReclaimIndex = .empty, isIncomplete: Bool = false) {
+        self.reclaim = reclaim
+        self.isIncomplete = isIncomplete
         self.tools = tools
         self.scannedAt = scannedAt
         self.mcpProcesses = mcpProcesses
     }
 
     nonisolated var totalAllocatedSize: Int64 {
-        tools.reduce(Int64(0)) { $0 + $1.totalAllocatedSize }
+        AIUsageScanner.nonNestedTotal(of: tools.flatMap(\.locations))
     }
 
     nonisolated var runningToolCount: Int {
@@ -121,32 +129,16 @@ nonisolated struct AIUsageSnapshot: Equatable, Sendable {
     }
 
     nonisolated func totalSize(ofCategory category: AIUsageCategory) -> Int64 {
-        tools.reduce(Int64(0)) { total, usage in
-            total + AIUsageScanner.nonNestedTotal(
-                of: usage.locations.filter { $0.category == category }
-            )
-        }
+        AIUsageScanner.nonNestedTotal(of: tools.flatMap(\.locations).filter { $0.category == category })
     }
 }
 
 nonisolated enum AIUsageScanner {
     /// Sums allocated sizes while skipping locations nested inside another
-    /// measured location of the same tool, so shared bytes count once.
+    /// measured location, including parents shared across multiple tools.
     nonisolated static func nonNestedTotal(of locations: [AIUsageLocation]) -> Int64 {
-        // APFS is case-insensitive by default; compare lowercased so a
-        // parent/child pair differing only in case is not double counted.
-        let paths = locations.map { $0.url.standardizedFileURL.path.lowercased() }
-        var total: Int64 = 0
-        for (index, location) in locations.enumerated() {
-            let path = paths[index]
-            let isNested = paths.enumerated().contains { otherIndex, otherPath in
-                otherIndex != index && path.hasPrefix(otherPath + "/")
-            }
-            if !isNested {
-                total += location.allocatedSize
-            }
-        }
-        return total
+        CleanReclaimIndex.nonOverlapping(locations, url: \.url)
+            .reduce(0) { ScanIntegerMath.saturatingAdd($0, $1.allocatedSize) }
     }
 
     /// Measures AI tool storage and matches running processes. Safe to call
@@ -158,85 +150,117 @@ nonisolated enum AIUsageScanner {
         environment: [String: String]? = nil,
         customPaths: [URL] = []
     ) async throws -> AIUsageSnapshot {
-        let runningProcesses = processes ?? SystemProcessList.allProcesses()
-        let env = environment ?? AIUsageOverrides.liveEnvironment()
+        let liveHome = home == FileManager.default.homeDirectoryForCurrentUser
+        let runningProcesses = processes ?? (liveHome ? SystemProcessList.allProcesses() : [])
+        let env = environment ?? (liveHome ? AIUsageOverrides.liveEnvironment() : [:])
         let classifyResult = matchAndClassify(runningProcesses)
         let matches = classifyResult.tools
 
-        var tools: [AIToolUsage] = []
+        // Resolve the entire inventory first. A custom model location can
+        // overlap a catalog cache, including via System/Data aliases.
+        typealias Request = (tool: String, category: AIUsageCategory, url: URL, configured: Bool)
+        var requests: [Request] = []
         for definition in AIToolCatalog.tools {
             try Task.checkCancellation()
-            let toolProcesses = matches[definition.id] ?? []
-            let modelsOverride = AIUsageOverrides.modelsDirectory(
-                toolID: definition.id, home: home, environment: env
-            ) ?? AIUsageConfigOverrides.modelsDirectory(toolID: definition.id, home: home)
-            var locations: [AIUsageLocation] = []
-            var modelsDirectory: URL?
+            let override = AIUsageOverrides.modelsDirectory(toolID: definition.id, home: home, environment: env)
+                ?? AIUsageConfigOverrides.modelsDirectory(toolID: definition.id, home: home)
             for location in definition.locations {
-                try Task.checkCancellation()
-                var url = AIToolCatalog.resolveURL(for: location, home: home)
-                if location.category == .models {
-                    // Honor OLLAMA_MODELS / HF_HOME when set, so both the measured
-                    // location and the per-model breakdown point at real storage.
-                    if let modelsOverride { url = modelsOverride }
-                    modelsDirectory = url
-                }
-                guard FileManager.default.fileExists(atPath: url.path) else { continue }
-                let measurement = try DirectorySizeMeasurer.measure(url)
-                locations.append(
-                    AIUsageLocation(
-                        toolID: definition.id,
-                        url: url,
-                        category: location.category,
-                        allocatedSize: measurement.allocatedSize,
-                        fileCount: measurement.fileCount
-                    )
-                )
+                let standard = AIToolCatalog.resolveURL(for: location, home: home)
+                let url = location.category == .models ? override ?? standard : standard
+                requests.append((definition.id, location.category, url, location.category == .models && override != nil))
             }
-            guard !locations.isEmpty || !toolProcesses.isEmpty else { continue }
-            locations.sort { $0.allocatedSize > $1.allocatedSize }
-            var models: [AIModelEntry] = []
-            if let layout = definition.modelLayout, let modelsDirectory {
-                models = AIModelScanner.models(layout: layout, modelsDirectory: modelsDirectory)
-            }
-            tools.append(
-                AIToolUsage(definition: definition, locations: locations, processes: toolProcesses, models: models)
-            )
         }
-        // User-added custom model folders, grouped under a synthetic tool.
-        var customLocations: [AIUsageLocation] = []
         for url in AIUsageCustomPaths.normalized(customPaths) {
-            try Task.checkCancellation()
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            let measurement = try DirectorySizeMeasurer.measure(url)
-            customLocations.append(
-                AIUsageLocation(
-                    toolID: AIToolCatalog.customDefinition.id,
-                    url: url,
-                    category: .models,
-                    allocatedSize: measurement.allocatedSize,
-                    fileCount: measurement.fileCount
-                )
-            )
+            requests.append((AIToolCatalog.customDefinition.id, .models, url, true))
         }
-        if !customLocations.isEmpty {
-            customLocations.sort { $0.allocatedSize > $1.allocatedSize }
-            var customModels: [AIModelEntry] = []
-            for location in customLocations {
-                customModels += GGUFModelScanner.models(modelsDirectory: location.url)
+        let modelRoots = requests.filter { $0.category == .models }.map(\.url)
+        let policy = TrashSafetyPolicy(homeDirectory: home, mountedVolumeURLs: [],
+                                       protectedLocations: TrashSafetyPolicy.includingResolvedAliases(modelRoots))
+        let ggufRoots = Set(requests.compactMap { request -> String? in
+            guard request.category == .models,
+                  request.tool == AIToolCatalog.customDefinition.id ||
+                  AIToolCatalog.tool(id: request.tool)?.modelLayout == .ggufTree else { return nil }
+            return CleanupSafety.canonical(request.url)
+        })
+        var ggufModels: [String: [AIModelEntry]] = [:]
+        var incomplete = false
+        var measured: [String: DirectorySizeMeasurer.Measurement] = [:]
+        var reclaims: [URL: ItemReclaim] = [:]
+        var byTool: [String: [AIUsageLocation]] = [:]
+        // Measure leaves first. A parent incorporates completed child totals
+        // at the directory boundary, avoiding a second pass through its files.
+        let ordered = requests.map { (request: $0, key: CleanupSafety.canonical($0.url)) }
+            .sorted { $0.key.count > $1.key.count }
+        for (request, key) in ordered {
+            try Task.checkCancellation()
+            let url = request.url
+            guard let path = CleanupPreview.safePath(url) else { incomplete = true; continue }
+            var status = stat()
+            guard fstatat(AT_FDCWD, path, &status, AT_SYMLINK_NOFOLLOW_ANY) == 0 else {
+                if errno != ENOENT || request.configured { incomplete = true }
+                continue
             }
-            customModels.sort { $0.allocatedSize > $1.allocatedSize }
-            tools.append(
-                AIToolUsage(
-                    definition: AIToolCatalog.customDefinition,
-                    locations: customLocations,
-                    processes: [],
-                    models: customModels
-                )
-            )
+            guard status.st_mode & S_IFMT == S_IFDIR else { incomplete = true; continue }
+            if byTool[request.tool]?.contains(where: { CleanupSafety.canonical($0.url) == key }) == true { continue }
+            let nested = measured.filter { $0.key.hasPrefix(key + "/") }
+            let candidate = request.category == .caches && nested.isEmpty && !policy.overlapsModels(url)
+            var tally = candidate ? ReclaimTally() : nil
+            let measurement: DirectorySizeMeasurer.Measurement
+            if let existing = measured[key] {
+                measurement = existing
+            } else {
+                let modelParents = ggufRoots.filter { key == $0 || key.hasPrefix($0 + "/") }
+                measurement = try DirectorySizeMeasurer.measure(url, tally: &tally, nested: nested) { file in
+                    // Keep GGUF metadata from this pass, including when two
+                    // providers share the same folder or one contains another.
+                    guard !modelParents.isEmpty, file.path.suffix(5).lowercased() == ".gguf" else { return }
+                    let filePath = file.path.split(separator: "/")
+                    let depth = CleanupSafety.canonical(file.url).split(separator: "/").count
+                    for parent in modelParents {
+                        let name = filePath.suffix(max(0, depth - parent.split(separator: "/").count))
+                        guard !name.isEmpty, !name.contains(where: { $0.hasPrefix(".") }) else { continue }
+                        ggufModels[parent, default: []].append(AIModelEntry(
+                            name: name.joined(separator: "/"), allocatedSize: file.allocatedSize, modifiedAt: file.modifiedAt
+                        ))
+                    }
+                }
+                measured[key] = measurement
+                if let tally { reclaims[url] = tally.finish() }
+            }
+            var item = AIUsageLocation(toolID: request.tool, url: url, category: request.category,
+                                       allocatedSize: measurement.allocatedSize, fileCount: measurement.fileCount)
+            item.isIncomplete = !measurement.isComplete
+            incomplete = incomplete || item.isIncomplete
+            if measurement.isComplete, reclaims[url] != nil, candidate,
+               processes != nil || !runningProcesses.isEmpty,
+               AIUsageCleanup.canTrash(item, toolRunning: false), !BuildArtifactScanner.hasRepositoryAncestor(url) {
+                item.preview = CleanupPreview.capture(url)
+            }
+            byTool[request.tool, default: []].append(item)
+        }
+
+        var tools: [AIToolUsage] = []
+        for definition in AIToolCatalog.tools + [AIToolCatalog.customDefinition] {
+            try Task.checkCancellation()
+            let locations = (byTool[definition.id] ?? []).sorted { $0.allocatedSize > $1.allocatedSize }
+            let toolProcesses = matches[definition.id] ?? []
+            guard !locations.isEmpty || !toolProcesses.isEmpty else { continue }
+            var models: [AIModelEntry] = []
+            if let layout = definition.modelLayout {
+                let roots = locations.filter { $0.category == .models }
+                for root in CleanReclaimIndex.nonOverlapping(roots, url: \.url) {
+                    switch layout {
+                    case .ggufTree: models += ggufModels[CleanupSafety.canonical(root.url)] ?? []
+                    case .ollamaManifests: models += OllamaModelScanner.models(modelsDirectory: root.url)
+                    }
+                }
+                models.sort { $0.allocatedSize > $1.allocatedSize }
+            }
+            tools.append(AIToolUsage(definition: definition, locations: locations, processes: toolProcesses, models: models))
         }
         tools.sort { $0.totalAllocatedSize > $1.totalAllocatedSize }
-        return AIUsageSnapshot(tools: tools, scannedAt: Date(), mcpProcesses: classifyResult.mcp)
+        return AIUsageSnapshot(tools: tools, scannedAt: Date(), mcpProcesses: classifyResult.mcp,
+                               reclaim: CleanReclaimIndex(reclaims), isIncomplete: incomplete)
     }
 
     /// Assigns each process to one tool. Path evidence wins over name evidence
@@ -321,11 +345,7 @@ nonisolated enum DirectorySizeMeasurer {
     nonisolated struct Measurement: Equatable, Sendable {
         let allocatedSize: Int64
         let fileCount: Int
-
-        nonisolated init(allocatedSize: Int64, fileCount: Int) {
-            self.allocatedSize = allocatedSize
-            self.fileCount = fileCount
-        }
+        let isComplete: Bool
     }
 
     nonisolated static func measure(_ url: URL) throws -> Measurement {
@@ -334,7 +354,10 @@ nonisolated enum DirectorySizeMeasurer {
     }
 
     /// Also feeds every file to `tally` when it is non-nil.
-    nonisolated static func measure(_ url: URL, tally: inout ReclaimTally?) throws -> Measurement {
+    nonisolated static func measure(
+        _ url: URL, tally: inout ReclaimTally?, nested: [String: Measurement] = [:],
+        observe: (CleanTreeWalker.File) -> Void = { _ in }
+    ) throws -> Measurement {
         var rootStatus = stat()
         let hasRootStatus = url.withUnsafeFileSystemRepresentation { path in
             guard let path else { return false }
@@ -342,11 +365,21 @@ nonisolated enum DirectorySizeMeasurer {
         }
         var allocatedSize: Int64 = hasRootStatus ? Int64(rootStatus.st_blocks) * 512 : 0
         var fileCount = 0
-        try CleanTreeWalker.walk(url, tick: { try Task.checkCancellation() }) { file in
-            allocatedSize += file.allocatedSize
+        var complete = hasRootStatus
+        try CleanTreeWalker.walk(url, tick: { try Task.checkCancellation() }, shouldDescend: { parent, name in
+            guard !nested.isEmpty else { return true }
+            let child = URL(filePath: parent + "/" + name, directoryHint: .isDirectory)
+            guard let measurement = nested[CleanupSafety.canonical(child)] else { return true }
+            allocatedSize = ScanIntegerMath.saturatingAdd(allocatedSize, measurement.allocatedSize)
+            fileCount += measurement.fileCount
+            complete = complete && measurement.isComplete
+            return false
+        }, onIncomplete: { complete = false }) { file in
+            allocatedSize = ScanIntegerMath.saturatingAdd(allocatedSize, file.allocatedSize)
             fileCount += 1
             tally?.addFile(file)
+            observe(file)
         }
-        return Measurement(allocatedSize: allocatedSize, fileCount: fileCount)
+        return Measurement(allocatedSize: allocatedSize, fileCount: fileCount, isComplete: complete)
     }
 }

@@ -3,6 +3,19 @@ import Sparkle
 import SwiftUI
 
 @main
+@MainActor
+enum SektoraLauncher {
+    static func main() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["SEKTORA_FIXTURE"] == "1" {
+            CleanupFixtureApp.main()
+            return
+        }
+        #endif
+        RadixApp.main()
+    }
+}
+
 struct RadixApp: App {
     @StateObject private var appModel = AppModel()
     @StateObject private var softwareUpdates: SoftwareUpdateModel

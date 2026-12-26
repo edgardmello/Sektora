@@ -90,3 +90,26 @@ struct TrashSafetyPolicyTests {
 enum FirmlinkFileFailure: CaseIterable, Sendable {
     case missing, empty, comments, invalidUTF8, directory
 }
+
+extension TrashSafetyPolicyTests {
+    @Test func mutationPolicyRefreshesLMStudioAndProtectsTheResolvedModelRoot() throws {
+        let home = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let settings = home.appending(path: ".lmstudio/settings.json")
+        let fm = FileManager.default
+        try fm.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let target = home.appending(path: "custom/downloads")
+        try fm.createDirectory(at: target, withIntermediateDirectories: true)
+        let alias = home.appending(path: "alias")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: target)
+        #expect(!TrashSafetyPolicy.liveForMutation(homeDirectory: home).overlapsModels(target))
+        try JSONSerialization.data(withJSONObject: ["downloadsFolder": alias.path]).write(to: settings)
+        let refreshed = TrashSafetyPolicy.liveForMutation(homeDirectory: home)
+        for url in [target, target.deletingLastPathComponent(), target.appending(path: "data"), alias] {
+            #expect(refreshed.overlapsModels(url))
+            #expect(refreshed.blockReason(for: url) != nil)
+            #expect(refreshed.blocksPermanentDeletion(at: url, isDirectory: true))
+        }
+        #expect(!refreshed.overlapsModels(home.appending(path: "personal/photo.jpg")))
+    }
+}

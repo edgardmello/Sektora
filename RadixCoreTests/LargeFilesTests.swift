@@ -122,3 +122,65 @@ private final class ProgressCounter: @unchecked Sendable {
         lock.unlock()
     }
 }
+extension LargeFilesScannerTests {
+    @Test func overlappingRootsVisitEachEntryOnce() async throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nested = root.appending(path: "nested")
+        try write(8_192, to: nested.appending(path: "data"))
+        let count = ProgressCounter()
+        let entries = try await LargeFilesScanner.scan(roots: [nested, root, root], minimumSize: 1) { count.record($0) }
+        #expect(entries.count == 1)
+        #expect(count.lastValue == 2)
+    }
+}
+
+extension LargeFilesScannerTests {
+    @Test @MainActor func selectedHardLinksShareAllocationAndProtectedFilesAreUnavailable() async throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = root.appending(path: "sample-a")
+        let second = root.appending(path: "sample-b")
+        let modelFile = root.appending(path: "local-catalog/snapshot")
+        try write(8_192, to: first)
+        try FileManager.default.linkItem(at: first, to: second)
+        try write(8_192, to: modelFile)
+        let policy = TrashSafetyPolicy(homeDirectory: root, mountedVolumeURLs: [],
+                                       protectedLocations: [modelFile.deletingLastPathComponent()])
+        var result = try await LargeFilesScanner.inventory(roots: [root], minimumSize: 1, policy: policy)
+        #expect(result.entries.count == 3)
+        #expect(!result.isIncomplete)
+        #expect(result.entries.first { $0.url == modelFile }?.preview == nil)
+        let expected = try #require(result.entries.first { $0.url == first }?.allocatedSize)
+        // Display tiny fixtures at two slider stops without allocating hundreds of MiB.
+        for i in result.entries.indices {
+            let entry = result.entries[i]
+            let stop = entry.url == second ? 1 : 2
+            var display = LargeFileEntry(url: entry.url, name: entry.name,
+                                         allocatedSize: LargeFilesModel.thresholdSteps[stop], modifiedAt: nil)
+            display.preview = entry.preview
+            result.entries[i] = display
+        }
+        let model = LargeFilesModel()
+        model.apply(result)
+        model.thresholdIndex = 1
+        model.toggleSelection(modelFile)
+        #expect(model.selectedEntries.isEmpty)
+        model.toggleSelection(first)
+        #expect(model.selectedRecovery.bytes == 0)
+        model.toggleSelection(second)
+        #expect(model.selectedRecovery.bytes == expected)
+        #expect(!model.selectedRecovery.isPartial)
+        model.thresholdIndex = 2
+        #expect(model.selectedRecovery.bytes == 0)
+        model.cancelScan()
+        #expect(model.selectedEntries.isEmpty)
+    }
+
+    @Test func disconnectedInventoryDoesNotPromiseSpace() async throws {
+        let missing = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let result = try await LargeFilesScanner.inventory(roots: [missing], minimumSize: 1)
+        #expect(result.isIncomplete)
+        #expect(result.entries.isEmpty)
+    }
+}

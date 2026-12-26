@@ -12,12 +12,13 @@ nonisolated struct FileStorageAttributes: Equatable, Sendable {
     var device: UInt64
     var inode: UInt64
     var linkCount: UInt32
-    /// Bytes no other file references. Nil counts the whole allocated size: the file
-    /// never shared blocks, or the volume does not report it.
+    /// Bytes no other file references. A missing private size is conclusive
+    /// only when the filesystem confirms that blocks are not shared.
     var privateSize: Int64?
     var cloneID: UInt64
     var cloneReferenceCount: UInt32
     var extendedFlags: UInt64
+    var hasSharingEvidence = true
 
     /// `EF_SHARES_ALL_BLOCKS` from `<sys/stat.h>`.
     static let sharesAllBlocks = UInt64(EF_SHARES_ALL_BLOCKS)
@@ -30,6 +31,11 @@ nonisolated struct FileStorageAttributes: Equatable, Sendable {
         if linkCount > 1 {
             return (.hardLink(device: device, inode: inode), Int(linkCount))
         }
+        return cloneStorage
+    }
+
+    /// A hard-linked inode is also one member of its APFS clone family.
+    var cloneStorage: (key: SharedStorageKey, totalMembers: Int)? {
         if cloneID > 0, cloneReferenceCount > 1, extendedFlags & Self.sharesAllBlocks != 0 {
             return (.clone(device: device, cloneID: cloneID), Int(cloneReferenceCount))
         }
@@ -142,7 +148,8 @@ nonisolated extension FileStorageAttributes {
             privateSize: nil,
             cloneID: has(ATTR_CMNEXT_CLONEID) ? cloneID : 0,
             cloneReferenceCount: has(ATTR_CMNEXT_CLONE_REFCNT) ? cloneReferenceCount : 0,
-            extendedFlags: has(ATTR_CMNEXT_EXT_FLAGS) ? extendedFlags : 0
+            extendedFlags: has(ATTR_CMNEXT_EXT_FLAGS) ? extendedFlags : 0,
+            hasSharingEvidence: has(ATTR_CMNEXT_EXT_FLAGS)
         )
     }
 }
@@ -154,12 +161,44 @@ nonisolated struct ItemReclaim: Equatable, Sendable {
         var bytes: Int64
         var membersInside: Int
         var totalMembers: Int
+        var linkedClone: SharedStorageKey?
+        var cloneMembers: Int = 0
     }
 
     /// Bytes only this item references.
     var exclusiveBytes: Int64 = 0
     /// Shared storage with members outside this item; freed only with all its members.
     var families: [SharedStorageKey: Family] = [:]
+    var isPartial = false
+
+    fileprivate mutating func add(_ family: Family, for key: SharedStorageKey) {
+        guard var previous = families[key] else { families[key] = family; return }
+        guard previous.totalMembers == family.totalMembers, previous.bytes == family.bytes,
+              previous.linkedClone == family.linkedClone, previous.cloneMembers == family.cloneMembers,
+              previous.membersInside <= previous.totalMembers - family.membersInside else {
+            // The file or its links changed while measuring. Keep a veto for
+            // this family so later items cannot complete it with stale evidence.
+            isPartial = true
+            families[key]?.bytes = 0
+            return
+        }
+        previous.membersInside += family.membersInside
+        families[key] = previous
+    }
+
+    fileprivate mutating func finishFamilies() {
+        // All names of one hard-linked inode must be gone before its clone
+        // membership counts. Unselected links and unselected clones both veto it.
+        for (key, family) in families where family.membersInside == family.totalMembers {
+            guard let clone = family.linkedClone else { continue }
+            families[key] = nil
+            add(Family(bytes: family.bytes, membersInside: 1, totalMembers: family.cloneMembers), for: clone)
+        }
+        for (key, family) in families where family.membersInside == family.totalMembers {
+            exclusiveBytes = ScanIntegerMath.saturatingAdd(exclusiveBytes, family.bytes)
+            families[key] = nil
+        }
+    }
 }
 
 /// Builds an `ItemReclaim` from a walk of one item, fed one regular file at a time.
@@ -185,44 +224,63 @@ nonisolated struct ReclaimTally {
 
     /// Adds a regular file whose attributes the walker already read, for example from
     /// `getattrlistbulk(2)`, which returns them far more cheaply than a per-file probe.
-    /// Nil attributes count the whole allocated size.
+    /// Failed probes and unmeasurable shared blocks contribute no promised bytes.
     mutating func addFile(allocatedSize: Int64, attributes: FileStorageAttributes?) {
-        guard let (key, totalMembers) = attributes?.sharedStorage else {
-            reclaim.exclusiveBytes += attributes?.privateSize ?? allocatedSize
+        guard let attributes, attributes.linkCount > 0, attributes.hasSharingEvidence, allocatedSize >= 0 else {
+            reclaim.isPartial = true
             return
         }
-        reclaim.families[key, default: .init(bytes: allocatedSize, membersInside: 0, totalMembers: totalMembers)]
-            .membersInside += 1
+        let clone = attributes.cloneStorage
+        let bytes: Int64
+        if clone != nil {
+            bytes = allocatedSize
+        } else if let privateSize = attributes.privateSize, privateSize >= 0 {
+            bytes = min(privateSize, allocatedSize)
+            if privateSize != allocatedSize { reclaim.isPartial = true }
+        } else if attributes.cloneReferenceCount > 1 ||
+                    attributes.extendedFlags & UInt64(EF_MAY_SHARE_BLOCKS | EF_SHARES_ALL_BLOCKS) != 0 {
+            reclaim.isPartial = true
+            return
+        } else {
+            bytes = allocatedSize
+        }
+        guard let (key, total) = attributes.sharedStorage else {
+            reclaim.exclusiveBytes = ScanIntegerMath.saturatingAdd(reclaim.exclusiveBytes, bytes)
+            return
+        }
+        var family = ItemReclaim.Family(bytes: bytes, membersInside: 1, totalMembers: total)
+        if attributes.linkCount > 1, let clone {
+            family.linkedClone = clone.key
+            family.cloneMembers = clone.totalMembers
+        }
+        reclaim.add(family, for: key)
     }
 
-    /// Folds families whose members all lie inside the item into its exclusive bytes.
     func finish() -> ItemReclaim {
         var result = reclaim
-        for (key, family) in reclaim.families where family.membersInside >= family.totalMembers {
-            result.exclusiveBytes += family.bytes
-            result.families[key] = nil
-        }
+        result.finishFamilies()
         return result
     }
 }
 
-/// Estimates the space a selection of Clean items frees, counting shared storage only
-/// when every member is selected.
-///
-/// Known limitations: selecting an item nested inside another selected item counts the
-/// shared members of the overlap twice, which can over-estimate; local Time Machine
-/// snapshots can keep deleted blocks allocated until they expire.
-nonisolated struct CleanReclaimIndex: Sendable {
+/// Selection estimates use physical allocation, not logical length. Local Time
+/// Machine snapshots can still retain deleted blocks until they expire.
+nonisolated struct CleanReclaimIndex: Equatable, Sendable {
     static let empty = CleanReclaimIndex([:])
-
     let items: [URL: ItemReclaim]
+    private let hasOverlap: Bool
 
-    /// Drops every family with a member outside all items: no selection can free it.
+    /// Drop families which cannot possibly be complete. Overlapping item roots
+    /// are resolved at selection time, so selecting a child alone still works.
     init(_ items: [URL: ItemReclaim]) {
+        // The overwhelmingly common case is a disjoint inventory. Do the
+        // component sort once on the scan worker, not on every selection edit.
+        hasOverlap = Self.nonOverlapping(Array(items.keys), url: { $0 }).count != items.count
         var membersInside: [SharedStorageKey: Int] = [:]
         for reclaim in items.values {
             for (key, family) in reclaim.families {
                 membersInside[key, default: 0] += family.membersInside
+                if let clone = family.linkedClone { membersInside[clone, default: 0] += 1 }
             }
         }
         self.items = items.mapValues { reclaim in
@@ -234,26 +292,52 @@ nonisolated struct CleanReclaimIndex: Sendable {
         }
     }
 
-    /// Bytes freed by deleting `urls`. Unknown URLs contribute nothing.
+    /// Lexical normalization only. The scanner has already rejected symlinks.
+    /// Appending a separator keeps descendants contiguous without confusing
+    /// prefix siblings such as "Cache" and "Cache-old".
+    static func nonOverlapping<T>(_ values: [T], url: (T) -> URL) -> [T] {
+        guard values.count > 1 else { return values }
+        let sorted = values.map { value in
+            let path = CleanupSafety.canonical(url(value))
+            return (path == "/" ? path : path + "/", value)
+        }.sorted { $0.0 < $1.0 }
+        var result: [T] = []
+        var previous: String?
+        for (path, value) in sorted {
+            if let previous, path.hasPrefix(previous) { continue }
+            result.append(value)
+            previous = path
+        }
+        return result
+    }
+
+    func estimate(for urls: some Sequence<URL>) -> (bytes: Int64, isPartial: Bool) {
+        var result = ItemReclaim()
+        let known = urls.filter { url in
+            guard items[url] != nil else { result.isPartial = true; return false }
+            return true
+        }
+        let distinct = hasOverlap ? Self.nonOverlapping(known, url: { $0 }) : Array(Set(known))
+        for url in distinct {
+            guard let item = items[url] else { continue }
+            result.exclusiveBytes = ScanIntegerMath.saturatingAdd(result.exclusiveBytes, item.exclusiveBytes)
+            result.isPartial = result.isPartial || item.isPartial
+            for (key, family) in item.families { result.add(family, for: key) }
+        }
+        result.finishFamilies()
+        return (result.exclusiveBytes, result.isPartial)
+    }
+
     func reclaimableBytes(for urls: some Sequence<URL>) -> Int64 {
-        var total: Int64 = 0
-        var selected: [SharedStorageKey: ItemReclaim.Family] = [:]
-        for url in Set(urls) {
-            guard let reclaim = items[url] else { continue }
-            total += reclaim.exclusiveBytes
-            for (key, family) in reclaim.families {
-                selected[key, default: .init(bytes: family.bytes, membersInside: 0, totalMembers: family.totalMembers)]
-                    .membersInside += family.membersInside
-            }
-        }
-        for family in selected.values where family.membersInside >= family.totalMembers {
-            total += family.bytes
-        }
-        return total
+        estimate(for: urls).bytes
+    }
+
+    func isPartial(for urls: some Sequence<URL>) -> Bool {
+        estimate(for: urls).isPartial
     }
 
     /// Whether `freed` is below 90% of `listed`, worth showing next to the listed size.
     static func isMeaningfullyLower(freed: Int64, listed: Int64) -> Bool {
-        listed > 0 && freed * 10 < listed * 9
+        listed > 0 && freed < listed - listed / 10
     }
 }

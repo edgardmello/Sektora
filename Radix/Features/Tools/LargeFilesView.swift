@@ -4,13 +4,15 @@ import SwiftUI
 /// with multi-selection and a batch Move to Trash action.
 struct LargeFilesView: View {
     @ObservedObject var model: LargeFilesModel
+    var isReadOnly = false
     let revealInFinder: (URL) -> Void
     let scanFolder: (URL) -> Void
-    let trash: ([URL]) async -> [URL]
+    let trash: ([LargeFileEntry]) async -> ToolTrashExecutor.Report
     let close: () -> Void
 
+    @State private var confirmedItems: [LargeFileEntry] = []
     @State private var isConfirmingTrash = false
-    @State private var isMovingToTrash = false
+    @StateObject private var move = ToolTrashProgress()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,6 +20,7 @@ struct LargeFilesView: View {
             Divider()
             content
             Divider()
+            ToolTrashStatus(move: move)
             footer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -73,12 +76,16 @@ struct LargeFilesView: View {
                     .font(.callout.monospacedDigit())
                     .frame(width: 70, alignment: .leading)
             }
-            Button {
-                model.refresh()
-            } label: {
-                Label(String(localized: "Scan again", comment: "Button to rescan for large files."), systemImage: "arrow.clockwise")
+            if model.isScanning {
+                Button(String(localized: "Cancel")) { model.cancelScan() }
+            } else {
+                Button {
+                    model.refresh()
+                } label: {
+                    Label(String(localized: "Scan again", comment: "Button to rescan for large files."), systemImage: "arrow.clockwise")
+                }
+                .disabled(move.running)
             }
-            .disabled(model.isScanning)
 
             Button(action: close) {
                 Image(systemName: "xmark")
@@ -93,6 +100,7 @@ struct LargeFilesView: View {
         if model.isScanning && model.entries.isEmpty {
             return String(localized: "Scanning your home folder…", comment: "Progress subtitle while scanning for large files.")
         }
+        if model.isIncomplete { return String(localized: "Scan incomplete") }
         let count = model.visibleEntries.count
         let total = RadixFormatters.size(model.visibleTotalSize)
         let threshold = RadixFormatters.size(model.threshold)
@@ -129,10 +137,10 @@ struct LargeFilesView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.visibleEntries.isEmpty {
             VStack(spacing: 8) {
-                Image(systemName: "checkmark.circle")
+                Image(systemName: model.isIncomplete ? "exclamationmark.triangle" : "checkmark.circle")
                     .font(.largeTitle)
                     .foregroundStyle(.secondary)
-                Text(String(localized: "No files over the threshold", comment: "Empty state when no large files match the threshold."))
+                Text(model.isIncomplete ? String(localized: "Scan incomplete") : String(localized: "No files over the threshold", comment: "Empty state when no large files match the threshold."))
                     .font(.headline)
                 Text(String(localized: "Lower the threshold or scan again.", comment: "Empty state hint for the large files tool."))
                     .font(.callout)
@@ -150,8 +158,11 @@ struct LargeFilesView: View {
                     ) {
                         EmptyView()
                     }
+                    .disabled(entry.preview == nil || model.isScanning)
                     .toggleStyle(.checkbox)
                     .labelsHidden()
+                    .accessibilityLabel(entry.name)
+                    .help(entry.preview == nil ? String(localized: "Protected data") : String(localized: "Select to move to the Trash"))
                 }
                 .width(28)
                 TableColumn(String(localized: "Name", comment: "Column title for the file name in the large files table.")) { entry in
@@ -174,7 +185,7 @@ struct LargeFilesView: View {
                         }
                     }
                 }
-                TableColumn(String(localized: "Size", comment: "Column title for file size.")) { entry in
+                TableColumn(String(localized: "Allocated")) { entry in
                     Text(RadixFormatters.size(entry.allocatedSize))
                         .monospacedDigit()
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -195,16 +206,8 @@ struct LargeFilesView: View {
             .frame(width: 180)
 
             if !model.selectedEntries.isEmpty {
-                Text(
-                    String(
-                        format: String(localized: "%lld selected · %@", comment: "Selection summary: count and total size."),
-                        model.selectedEntries.count, RadixFormatters.size(model.selectedSize)
-                    )
-                )
-                .font(.callout.monospacedDigit())
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(.quaternary, in: Capsule())
+                CleanupSelectionSummary(count: model.selectedEntries.count, allocated: model.selectedSize,
+                                        recovery: model.selectedRecovery)
             }
             Spacer()
             Button(String(localized: "Clear", comment: "Button to clear the large files selection.")) {
@@ -212,16 +215,18 @@ struct LargeFilesView: View {
             }
             .disabled(model.selectedEntries.isEmpty)
             Button {
+                confirmedItems = model.selectedEntries
                 isConfirmingTrash = true
             } label: {
-                if isMovingToTrash {
+                if move.running {
                     ProgressView()
                         .controlSize(.small)
                 } else {
                     Label(String(localized: "Move to Trash", comment: "Confirm button for trashing selected large files."), systemImage: "trash")
                 }
             }
-            .disabled(model.selectedEntries.isEmpty || isMovingToTrash)
+            .disabled(model.selectedEntries.isEmpty || move.running)
+            .disabled(isReadOnly || model.isScanning)
             .keyboardShortcut(.delete, modifiers: [])
         }
         .padding(.horizontal, 16)
@@ -229,13 +234,13 @@ struct LargeFilesView: View {
     }
 
     private func moveToTrash() {
-        let urls = model.selectedEntries.map(\.url)
+        guard !isReadOnly, !model.isScanning, confirmedItems == model.selectedEntries else { return }
+        let urls = model.selectedEntries
         guard !urls.isEmpty else { return }
-        isMovingToTrash = true
-        Task {
-            let moved = await trash(urls)
-            model.removeEntries(moved)
-            isMovingToTrash = false
+        move.run {
+            let report = await trash(urls)
+            model.removeEntries(report.moved)
+            return report
         }
     }
 }

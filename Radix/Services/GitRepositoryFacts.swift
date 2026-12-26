@@ -6,6 +6,7 @@ nonisolated enum GitCopyKind: String, Sendable, CaseIterable {
     case clone       // independent `.git` directory
     case worktree    // `.git` file → <common>/worktrees/<name>
     case submodule   // `.git` file → <parent>/.git/modules/<name>
+    case workingFolder // Original work may live here even without Git.
     case unknown
 }
 
@@ -61,7 +62,9 @@ nonisolated struct GitRepositoryFacts: Identifiable, Equatable, Sendable {
     /// `nil` = not verified yet (a pending check, never assumed zero).
     let uniqueCommitCount: Int?
     let lastCommitDate: Date?
-    let size: ProjectSizeBreakdown?
+    var size: ProjectSizeBreakdown?
+    var volumeName: String?
+    var observedActivity = false
     let accessError: String?
 
     nonisolated var id: URL { path }
@@ -101,9 +104,10 @@ nonisolated enum GitRepositoryReader {
 
     nonisolated static func entry(in directory: URL, fileManager: FileManager = .default) -> GitEntry? {
         let gitURL = directory.appendingPathComponent(".git")
-        var isDir: ObjCBool = false
-        guard fileManager.fileExists(atPath: gitURL.path, isDirectory: &isDir) else { return nil }
-        if isDir.boolValue { return .directory(gitURL) }
+        guard let values = try? gitURL.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .fileSizeKey]),
+              values.isSymbolicLink == false else { return nil }
+        if values.isDirectory == true { return .directory(gitURL) }
+        guard values.isRegularFile == true, let size = values.fileSize, size < 16_384 else { return nil }
         guard let text = try? String(contentsOf: gitURL, encoding: .utf8) else { return nil }
         for line in text.split(separator: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -134,10 +138,10 @@ nonisolated enum GitRepositoryReader {
         }
         if has(".claude", "worktrees") { return .claude }
         if has(".codex", "worktrees") { return .codex }
-        if has("orca", "workspaces") { return .orca }
+        if components.contains("orca") { return .orca }
         if components.contains("marketplaces") || components.contains("marketplace-cache")
             || has("plugins", "cache") || has(".tmp", "marketplaces") { return .pluginCache }
-        if components.contains(".claude") || components.contains(".codex") || components.contains("orca") {
+        if components.contains(".claude") || components.contains(".codex") {
             return .other
         }
         return .none
@@ -161,6 +165,7 @@ nonisolated enum GitRepositoryReader {
         let head = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if head.hasPrefix("ref:") {
             let ref = head.dropFirst(4).trimmingCharacters(in: .whitespaces)
+            guard ref.hasPrefix("refs/"), !ref.contains("..") else { return (nil, nil, false) }
             let branch = ref.hasPrefix("refs/heads/") ? String(ref.dropFirst("refs/heads/".count)) : ref
             let commit = readRef(ref, gitDir: gitDir, commonDir: commonDir, fileManager: fileManager)
             return (commit, branch, false)
@@ -212,11 +217,12 @@ nonisolated enum GitRepositoryReader {
         return nil
     }
 
-    /// Parses `git status --porcelain=v1 --ignored=traditional` output.
-    nonisolated static func parseStatus(_ output: String) -> GitStatusCounts {
+    /// Preserve newlines in paths from the NUL-delimited read-only Git query.
+    nonisolated static func parseStatus(_ output: String) -> GitStatusCounts? {
+        guard output.isEmpty || output.last == "\0" else { return nil }
         var counts = GitStatusCounts()
-        for line in output.split(separator: "\n") {
-            guard line.count >= 2 else { continue }
+        for line in output.split(separator: "\0") {
+            guard line.count > 3, line.dropFirst(2).first == " " else { return nil }
             let chars = Array(line.prefix(2))
             let x = chars[0], y = chars[1]
             if x == "?" && y == "?" { counts.untracked += 1; continue }
@@ -227,7 +233,7 @@ nonisolated enum GitRepositoryReader {
             if x == "R" || y == "R" { counts.renamed += 1 }
             if x == "D" || y == "D" { counts.deleted += 1 }
             if x == "A" || y == "A" { counts.added += 1 }
-            if x == "M" || y == "M" { counts.modified += 1 }
+            if x == "M" || y == "M" || x == "T" || y == "T" { counts.modified += 1 }
         }
         return counts
     }

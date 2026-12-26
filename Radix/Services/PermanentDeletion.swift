@@ -34,11 +34,21 @@ nonisolated enum PermanentDeletion {
         at confirmedURL: URL,
         verifiedCoveredMarks: VerifyCoveredMarks
     ) async throws -> Outcome {
+        try await remove(node, at: confirmedURL, isIdle: CleanupPreview.isIdle, verifiedCoveredMarks: verifiedCoveredMarks)
+    }
+
+    @concurrent
+    static func remove(
+        _ node: FileNodeRecord,
+        at confirmedURL: URL,
+        isIdle: @Sendable (URL) -> Bool,
+        verifiedCoveredMarks: VerifyCoveredMarks
+    ) async throws -> Outcome {
         try Task.checkCancellation()
-        let policy = TrashSafetyPolicy.live()
+        let policy = TrashSafetyPolicy.liveForMutation()
         let isDirectory = node.isDirectory && !node.isSymbolicLink
         let leaf = confirmedURL.lastPathComponent
-        guard node.supportsFileActions,
+        guard node.supportsFileActions, node.isAccessible, node.isSelfAccessible,
               !policy.blocksPermanentDeletion(at: node.url, isDirectory: isDirectory),
               !policy.blocksPermanentDeletion(at: confirmedURL, isDirectory: isDirectory),
               confirmedURL.isFileURL, !leaf.isEmpty, leaf != ".", leaf != "..", leaf != "/" else {
@@ -48,7 +58,16 @@ nonisolated enum PermanentDeletion {
             return .unchanged(.missingScannedIdentity)
         }
 
-        let parentURL = confirmedURL.deletingLastPathComponent()
+        // An inode can have multiple names. A hard link at another path is
+        // never authorized by confirming this one.
+        if node.url.path != confirmedURL.path {
+            let canonical = try? URL(filePath: node.url.path).resourceValues(forKeys: [.canonicalPathKey]).canonicalPath
+            guard canonical == confirmedURL.path else { return .unchanged(.mismatch) }
+        }
+        guard !BuildArtifactScanner.hasRepositoryAncestor(confirmedURL),
+              let preview = CleanupPreview.manual(confirmedURL) else { return .unchanged(.mismatch) }
+        guard let safePath = CleanupPreview.safePath(confirmedURL) else { return .unchanged(.mismatch) }
+        let parentURL = URL(filePath: safePath, directoryHint: .notDirectory).deletingLastPathComponent()
         guard let parentPath = parentURL.withUnsafeFileSystemRepresentation({ path in
             path.map { Array(UnsafeBufferPointer(start: $0, count: strlen($0) + 1)) }
         }) else { throw FileActionError.unsupported }
@@ -81,6 +100,8 @@ nonisolated enum PermanentDeletion {
             let coveredMarks = verifiedCoveredMarks { mark, relativePath in
                 matches(mark, relativePath: relativePath, in: parent, leaf: leaf, original: original)
             }
+            try Task.checkCancellation()
+            guard preview.validate(confirmedURL, isIdle: isIdle) else { return .unchanged(.mismatch) }
             let location = ConfirmedParent(descriptor: parent, path: parentPath, status: parentStatus)
             var removedContents = false
             do {

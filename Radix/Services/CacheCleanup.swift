@@ -37,10 +37,14 @@ nonisolated enum CacheCleanup: Sendable, Equatable {
     /// `uv run`/`uvx` (often an MCP server) keeps a shared lock on the uv cache.
     func isCacheLocked(at cache: URL) -> Bool {
         guard self == .uv || self == .uvPrune else { return false }
-        let descriptor = open(cache.appendingPathComponent(".lock").path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else { return false }
+        guard let lock = CleanupPreview.safePath(cache.appendingPathComponent(".lock")) else { return true }
+        let descriptor = open(lock, O_RDONLY | O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK)
+        guard descriptor >= 0 else { return true }
         defer { close(descriptor) }
-        return flock(descriptor, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK
+        var status = stat()
+        guard fstat(descriptor, &status) == 0, status.st_mode & S_IFMT == S_IFREG,
+              status.st_nlink == 1 else { return true }
+        return flock(descriptor, LOCK_EX | LOCK_NB) != 0
     }
 
     var display: String { ([tool] + arguments).joined(separator: " ") }
@@ -73,7 +77,7 @@ nonisolated enum CacheCleanup: Sendable, Equatable {
     static func supportsNpxRemoval(_ npm: URL) -> Bool {
         let root = npm.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
         let source = root.appendingPathComponent("lib/commands/cache.js")
-        guard let text = try? String(contentsOf: source, encoding: .utf8) else { return false }
+        guard let data = ArtifactContents.readFile(source), let text = String(data: data, encoding: .utf8) else { return false }
         return text.contains("npx rm")
     }
 
@@ -88,14 +92,26 @@ nonisolated enum CacheCleanup: Sendable, Equatable {
         return nil
     }
 
-    func environment(for url: URL, executable: URL? = nil) -> [String: String] {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        var directories = Self.searchDirectories()
-        if let executable { directories.insert(executable.deletingLastPathComponent().path, at: 0) }
-        var env = ["HOME": home, "PATH": directories.joined(separator: ":")]
+    func environment(
+        for url: URL, home homeURL: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [String: String] {
+        let home = homeURL.path
+        var env = ["HOME": home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         switch self {
-        case .uv, .uvPrune: env["UV_CACHE_DIR"] = url.path
-        case .npm, .npx: env["npm_config_cache"] = url.deletingLastPathComponent().path
+        case .uv, .uvPrune:
+            env["UV_CACHE_DIR"] = url.path
+            env["UV_NO_CONFIG"] = "1"
+            env["UV_LOCK_TIMEOUT"] = "1"
+        case .npm, .npx:
+            env["HOME"] = "/var/empty"
+            env["npm_config_cache"] = url.deletingLastPathComponent().path
+            env["npm_config_userconfig"] = "/dev/null"
+            env["npm_config_globalconfig"] = "/var/empty/global-npmrc"
+            env["npm_config_logs_max"] = "0"
+            env["npm_config_logs_dir"] = "/var/empty"
+            env["npm_config_ignore_scripts"] = "true"
+            env["npm_config_offline"] = "true"
+            env["npm_config_update_notifier"] = "false"
         case .brew:
             env["HOMEBREW_CACHE"] = url.path
             env["HOMEBREW_NO_AUTOREMOVE"] = "1"
@@ -115,12 +131,23 @@ nonisolated struct CacheCleanupExecutor: Sendable {
         case inUse
     }
 
-    var resolve: @Sendable (CacheCleanup) -> URL? = { $0.executable() }
+    // Do not even select a shell shim from the parent process' PATH.
+    var resolve: @Sendable (CacheCleanup) -> URL? = {
+        $0.executable(in: ["/opt/homebrew/bin", "/usr/local/bin"])
+    }
     var freeBytes: @Sendable (URL) -> Int64? = { volumeFreeBytes(at: $0) }
     var run: @Sendable (URL, [String], [String: String], Duration?) async throws -> Int32 = {
         try await runProcess($0, $1, $2, timeout: $3)
     }
     var isCacheLocked: @Sendable (CacheCleanup, URL) -> Bool = { $0.isCacheLocked(at: $1) }
+
+    var home: URL = FileManager.default.homeDirectoryForCurrentUser
+    var devRoots: @Sendable () -> [URL] = { CleanDevRootsStore().load() }
+    var processes: @Sendable () -> [SystemProcessInfo] = SystemProcessList.allProcesses
+    var prefixes = [URL(filePath: "/opt/homebrew"), URL(filePath: "/usr/local")]
+    var volumeID: @Sendable (URL) -> String? = { volumeIdentifier($0) }
+    var isIdle: @Sendable (URL) -> Bool = { CleanupPreview.isIdle($0) }
+    var policy: TrashSafetyPolicy?
 
     enum ProcessError: Error { case timeout }
 
@@ -138,7 +165,7 @@ nonisolated struct CacheCleanupExecutor: Sendable {
         process.executableURL = executable
         process.arguments = arguments
         process.environment = environment
-        process.currentDirectoryURL = URL(fileURLWithPath: "/")
+        process.currentDirectoryURL = URL(fileURLWithPath: environment["npm_config_cache"] == nil ? "/" : "/var/empty")
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -160,33 +187,5 @@ nonisolated struct CacheCleanupExecutor: Sendable {
             throw error
         }
         return process.terminationStatus
-    }
-
-    /// Runs `command`, one of the item's cleanup commands; its main one by default.
-    func execute(_ item: CleanItem, command: CacheCleanup? = nil) async -> Result {
-        let liveURL = URL(fileURLWithPath: item.url.path)
-        guard let command = command ?? item.cleanupCommand, item.cleanupCommands.contains(command), let executable = resolve(command),
-              TrashSafetyPolicy.blockReason(for: liveURL.resolvingSymlinksInPath()) == nil,
-              (try? liveURL.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == false
-        else { return .unavailable }
-        guard !isCacheLocked(command, liveURL) else { return .inUse }
-        // The tool may remove the entire cache directory. Measure its parent on the same volume.
-        let parent = item.url.deletingLastPathComponent()
-        let before = freeBytes(parent)
-        let status: Int32
-        do {
-            try Task.checkCancellation()
-            status = try await run(executable, command.arguments, command.environment(for: item.url, executable: executable), command.timeout)
-        } catch is CancellationError {
-            return .cancelled
-        } catch ProcessError.timeout {
-            return .timedOut
-        } catch {
-            return .failed
-        }
-        let after = freeBytes(parent)
-        guard status == 0 else { return .failed }
-        guard let before, let after else { return .completed(gain: nil) }
-        return .completed(gain: max(0, after - before))
     }
 }

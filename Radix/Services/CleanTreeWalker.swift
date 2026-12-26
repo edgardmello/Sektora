@@ -65,17 +65,18 @@ nonisolated enum CleanTreeWalker {
         tick: () throws -> Void = {},
         shouldDescend: ((_ directoryPath: String, _ name: String) -> Bool)? = nil,
         usesBulk: Bool = true,
+        onIncomplete: (() -> Void)? = nil,
         visit: (File) throws -> Void
     ) rethrows {
         let rootPath = root.path
         guard usesBulk else {
-            return try walkWithFileManager(rootPath, skipsHiddenFiles, tick, shouldDescend, visit)
+            return try walkWithFileManager(rootPath, skipsHiddenFiles, tick, shouldDescend, onIncomplete, visit)
         }
         let descriptor = open(rootPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else { return }
+        guard descriptor >= 0 else { onIncomplete?(); return }
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: bufferSize, alignment: 8)
         defer { buffer.deallocate() }
-        try walkDirectory(descriptor, rootPath, buffer, skipsHiddenFiles, tick, shouldDescend, visit)
+        try walkDirectory(descriptor, rootPath, buffer, skipsHiddenFiles, tick, shouldDescend, onIncomplete, visit)
     }
 
     private static let bufferSize = 64 * 1024
@@ -96,6 +97,7 @@ nonisolated enum CleanTreeWalker {
         _ skipsHiddenFiles: Bool,
         _ tick: () throws -> Void,
         _ shouldDescend: ((String, String) -> Bool)?,
+        _ onIncomplete: (() -> Void)?,
         _ visit: (File) throws -> Void
     ) rethrows {
         defer { close(descriptor) }
@@ -109,8 +111,9 @@ nonisolated enum CleanTreeWalker {
             if count < 0 {
                 // After entries were visited, walking the directory again would count them twice.
                 if !readAny, unsupportedErrors.contains(errno) {
-                    return try walkWithFileManager(directoryPath, skipsHiddenFiles, tick, shouldDescend, visit)
+                    return try walkWithFileManager(directoryPath, skipsHiddenFiles, tick, shouldDescend, onIncomplete, visit)
                 }
+                onIncomplete?()
                 break
             }
             guard count > 0, let base = UnsafeRawPointer(buffer.baseAddress) else { break }
@@ -118,13 +121,13 @@ nonisolated enum CleanTreeWalker {
             let end = base.advanced(by: buffer.count)
             var entry = base
             for _ in 0..<count {
-                guard MemoryLayout<UInt32>.size <= entry.distance(to: end) else { break reading }
+                guard MemoryLayout<UInt32>.size <= entry.distance(to: end) else { onIncomplete?(); break reading }
                 let length = Int(entry.loadUnaligned(as: UInt32.self))
-                guard length >= MemoryLayout<UInt32>.size, length <= entry.distance(to: end) else { break reading }
+                guard length >= MemoryLayout<UInt32>.size, length <= entry.distance(to: end) else { onIncomplete?(); break reading }
                 defer { entry = entry.advanced(by: length) }
                 try tick()
-                guard let parsed = Entry(at: entry, end: entry.advanced(by: length)),
-                      !skipsHiddenFiles || !parsed.isHidden else { continue }
+                guard let parsed = Entry(at: entry, end: entry.advanced(by: length)) else { onIncomplete?(); continue }
+                guard !skipsHiddenFiles || !parsed.isHidden else { continue }
                 switch parsed.kind {
                 case .directory:
                     subdirectories.append(String(cString: parsed.name))
@@ -142,8 +145,8 @@ nonisolated enum CleanTreeWalker {
         for name in subdirectories {
             if let shouldDescend, !shouldDescend(directoryPath, name) { continue }
             let child = openat(descriptor, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard child >= 0 else { continue }
-            try walkDirectory(child, path(directoryPath, name), buffer, skipsHiddenFiles, tick, shouldDescend, visit)
+            guard child >= 0 else { onIncomplete?(); continue }
+            try walkDirectory(child, path(directoryPath, name), buffer, skipsHiddenFiles, tick, shouldDescend, onIncomplete, visit)
         }
     }
 
@@ -153,6 +156,7 @@ nonisolated enum CleanTreeWalker {
         _ skipsHiddenFiles: Bool,
         _ tick: () throws -> Void,
         _ shouldDescend: ((String, String) -> Bool)?,
+        _ onIncomplete: (() -> Void)?,
         _ visit: (File) throws -> Void
     ) rethrows {
         let keys: [URLResourceKey] = [
@@ -163,11 +167,11 @@ nonisolated enum CleanTreeWalker {
             at: URL(fileURLWithPath: directoryPath, isDirectory: true),
             includingPropertiesForKeys: keys,
             options: skipsHiddenFiles ? [.skipsHiddenFiles] : [],
-            errorHandler: { _, _ in true }
-        ) else { return }
+            errorHandler: { _, _ in onIncomplete?(); return true }
+        ) else { onIncomplete?(); return }
         while let url = enumerator.nextObject() as? URL {
             try tick()
-            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
+            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { onIncomplete?(); continue }
             // The enumerator never follows links; skipDescendants() here would skip the next directory.
             if values.isSymbolicLink == true { continue }
             if values.isDirectory == true {

@@ -90,6 +90,21 @@ nonisolated enum CodeSignCloneScanner {
             .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
     }
 
+    static func verifiedCopy(_ clone: CodeSignClone, root: URL) -> Bool {
+        guard root.path == userRoot()?.path, !BuildArtifactScanner.hasRepositoryAncestor(clone.url),
+              let entries = try? FileManager.default.contentsOfDirectory(at: clone.url, includingPropertiesForKeys: nil),
+              entries.count == 1, let app = entries.first,
+              app.lastPathComponent.hasSuffix(".app.bundle") || app.lastPathComponent.hasSuffix(".app"),
+              isRealDirectory(app) else { return false }
+        let info = app.appendingPathComponent("Contents/Info.plist")
+        guard ArtifactGitProbe.verifiedPath(info) != nil, let data = try? Data(contentsOf: info),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              plist["CFBundleIdentifier"] as? String == clone.browserBundleID,
+              let binary = plist["CFBundleExecutable"] as? String, !binary.contains("/") else { return false }
+        let executable = app.appendingPathComponent("Contents/MacOS/").appendingPathComponent(binary)
+        return ArtifactGitProbe.verifiedPath(executable) != nil && FileManager.default.isExecutableFile(atPath: executable.path)
+    }
+
     /// Re-reads a clone from disk, or nil unless `url` is exactly
     /// `<root>/<owner>.code_sign_clone/code_sign_clone.XXXXXX`, is a real
     /// directory (not a symlink) and its parent resolves inside `root`.
@@ -191,7 +206,7 @@ nonisolated struct CodeSignClonePruneReport: Equatable, Sendable {
 
     var freedBytes: Int64? {
         guard let freeBefore, let freeAfter else { return nil }
-        return max(0, freeAfter - freeBefore)
+        return freeAfter - freeBefore
     }
 }
 
@@ -204,16 +219,24 @@ nonisolated struct CodeSignCloneRemover: Sendable {
     var remove: @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
     var now: @Sendable () -> Date = { Date() }
 
+    var verifiedCopy: @Sendable (CodeSignClone, URL) -> Bool = CodeSignCloneScanner.verifiedCopy
+
     /// Revalidates every clone from disk and rechecks running processes
     /// immediately before removing it.
-    func prune(_ urls: [URL], root: URL, requireMinimumAge: Bool) -> CodeSignClonePruneReport {
+    func prune(_ urls: [URL], root: URL, requireMinimumAge: Bool, previews: [URL: CleanupPreview] = [:],
+               isReadOnly: @Sendable () async -> Bool = { false }) async -> CodeSignClonePruneReport {
         var report = CodeSignClonePruneReport()
+        let volume = CleanupPreview.volumeID(root)
         report.freeBefore = freeBytes(root)
-        let policy = TrashSafetyPolicy.live()
+        let policy = TrashSafetyPolicy.liveForMutation()
         for url in urls {
-            guard let clone = CodeSignCloneScanner.validatedClone(at: url, root: root, estimatingReclaim: true),
-                  !policy.blocksPermanentDeletion(at: clone.url, isDirectory: true)
+            guard !Task.isCancelled, let clone = CodeSignCloneScanner.validatedClone(at: url, root: root, estimatingReclaim: true),
+                  verifiedCopy(clone, root), !policy.blocksPermanentDeletion(at: clone.url, isDirectory: true)
             else {
+                report.failed.append(url)
+                continue
+            }
+            guard let preview = previews[url], preview.validate(url), !Task.isCancelled else {
                 report.failed.append(url)
                 continue
             }
@@ -221,6 +244,10 @@ nonisolated struct CodeSignCloneRemover: Sendable {
                 for: clone, processes: processes(), now: now(), requireMinimumAge: requireMinimumAge
             ) {
                 report.skipped.append(.init(url: clone.url, reason: reason))
+                continue
+            }
+            guard !Task.isCancelled, !(await isReadOnly()), preview.sameEntry(at: url) else {
+                report.failed.append(url)
                 continue
             }
             do {
@@ -232,18 +259,21 @@ nonisolated struct CodeSignCloneRemover: Sendable {
                 report.failed.append(clone.url)
             }
         }
-        report.freeAfter = freeBytes(root)
+        if let volume, CleanupPreview.volumeID(root) == volume { report.freeAfter = freeBytes(root) }
         return report
     }
 
     /// Every clone under `root` that is currently removable. Sizes are
     /// measured once, by `prune`.
-    func pruneEligible(root: URL, requireMinimumAge: Bool) -> CodeSignClonePruneReport {
+    func pruneEligible(root: URL, requireMinimumAge: Bool, isReadOnly: @Sendable () async -> Bool = { false }) async -> CodeSignClonePruneReport {
         let live = processes()
         let eligible = CodeSignCloneScanner.clones(in: root, measuringSize: false).filter {
             CodeSignCloneScanner.blockReason(for: $0, processes: live, now: now(), requireMinimumAge: requireMinimumAge) == nil
         }
-        return prune(eligible.map(\.url), root: root, requireMinimumAge: requireMinimumAge)
+        let previews = Dictionary(uniqueKeysWithValues: eligible.compactMap { clone in
+            CleanupPreview.browserClone(clone.url).map { (clone.url, $0) }
+        })
+        return await prune(eligible.map(\.url), root: root, requireMinimumAge: requireMinimumAge, previews: previews, isReadOnly: isReadOnly)
     }
 }
 

@@ -193,7 +193,7 @@ struct CleanScannerTests {
         }
         let scan = try await CleanScanner.scan(home: home, devRoots: [home, nested], processes: [])
         #expect(result(scan.categories, .packageCaches).items.map(\.name) == ["_npx"])
-        #expect(result(scan.categories, .dependencies).items.map { $0.projectRoot?.lastPathComponent } == ["project"])
+        #expect(result(scan.categories, .trackedBuildOutput).items.map { $0.projectRoot?.lastPathComponent } == ["project"])
     }
 
     @Test
@@ -261,7 +261,7 @@ struct CleanScannerTests {
         #expect(items.compactMap(\.cleanupCommand?.display).sorted() == [
             "brew cleanup --prune=all", "npm cache clean --force", "npm cache npx rm --force", "uv cache clean"
         ])
-        #expect(model.availableCommands == [.npm, .npx, .uv, .uvPrune])
+        #expect(model.categories.flatMap(\.items).allSatisfy { $0.nativePreview == nil })
         model.selectAll(in: .packageCaches)
         #expect(model.selectedIDs.isEmpty)
         model.selectedIDs = Set(items.map(\.url))
@@ -276,8 +276,8 @@ struct CleanScannerTests {
     func commandMeasuresFreeBytesAndHandlesMissingToolAndFailure() async throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        let url = home.appendingPathComponent(".cache/uv", isDirectory: true)
-        try write(4096, to: url.appendingPathComponent("entry"))
+        let fixture = try NativeCacheFixture(home: home)
+        let url = fixture.cache
         let item = CleanItem(url: url, name: "uv", allocatedSize: 4096, modifiedAt: nil,
                              category: .packageCaches, cleanupCommand: .uv)
         let ran = OSAllocatedUnfairLock(initialState: false)
@@ -286,22 +286,26 @@ struct CleanScannerTests {
             freeBytes: { _ in ran.withLock { $0 ? 200 : 100 } },
             run: { executable, arguments, env, timeout in
                 #expect(timeout == nil)
-                #expect(executable.path == "/fake/uv")
+                #expect(executable == fixture.binary)
                 #expect(arguments == ["cache", "clean"])
                 #expect(env["UV_CACHE_DIR"] == url.path)
                 ran.withLock { $0 = true }
                 return 0
-            }
+            },
+            home: home, devRoots: { [] }, processes: { [SystemProcessInfo(pid: 10, name: "fixture", executablePath: "")] },
+                             prefixes: [home], volumeID: { _ in "fixture" }, isIdle: { _ in true }
         )
+        #expect(executor.preview(item, command: .uv) == nil)
         #expect(await executor.execute(item) == .unavailable)
         #expect(!ran.withLock { $0 })
-        executor.resolve = { _ in URL(fileURLWithPath: "/fake/uv") }
-        #expect(await executor.execute(item) == .completed(gain: 100))
-        #expect(await executor.execute(item) == .completed(gain: 0))
+        executor.resolve = { _ in fixture.binary }
+        let preview = try #require(executor.preview(item, command: .uv))
+        #expect(await executor.execute(item, preview: preview) == .completed(gain: 100))
+        #expect(await executor.execute(item, preview: preview) == .completed(gain: 0))
         executor.freeBytes = { _ in nil }
-        #expect(await executor.execute(item) == .completed(gain: nil))
+        #expect(await executor.execute(item, preview: preview) == .completed(gain: nil))
         executor.run = { _, _, _, _ in 1 }
-        #expect(await executor.execute(item) == .failed)
+        #expect(await executor.execute(item, preview: preview) == .failed)
     }
 
     @Test
@@ -391,7 +395,7 @@ struct CleanScannerTests {
         let order: [CleanCategoryID] = [
             .userCaches, .browserCodeSignClones, .xdgCaches, .browserCaches, .systemLogs,
             .xcodeDerivedData, .packageCaches, .trash, .localSnapshots, .oldDownloads, .duplicateDownloads,
-            .iosBackups, .mailAttachments, .appLeftovers, .xcodeArchives, .dockerData, .buildArtifacts, .dependencies, .trackedBuildOutput,
+            .iosBackups, .mailAttachments, .appLeftovers, .xcodeArchives, .dockerData, .trackedBuildOutput,
             .largeOldFiles, .duplicateFiles
         ]
         #expect(scan.categories.map(\.id) == order)
@@ -401,7 +405,8 @@ struct CleanScannerTests {
         let calls = reported.withLock { $0 }
         #expect(calls.map(\.id).sorted { $0.rawValue < $1.rawValue } == order.sorted { $0.rawValue < $1.rawValue })
         for category in scan.categories {
-            #expect(calls.first { $0.id == category.id }?.items == category.items)
+            // Partial results carry no removal authority. Finalization attaches previews.
+            #expect(calls.first { $0.id == category.id }?.items.map(\.url) == category.items.map(\.url))
         }
     }
 
@@ -422,16 +427,15 @@ struct CleanScannerTests {
 
     @Test
     func commandCleanupLogLineDescribesEveryOutcome() {
-        let url = URL(fileURLWithPath: "/tmp/radix-cache")
         func line(_ result: CacheCleanupExecutor.Result) -> String {
-            CleanupActivityLog.line(for: .uv, at: url, result: result)
+            CleanupActivityLog.line(for: .uv, result: result)
         }
-        #expect(line(.completed(gain: 123)) == "[manual] uv cache clean at /tmp/radix-cache: completed, gained 123 B")
-        #expect(line(.completed(gain: nil)) == "[manual] uv cache clean at /tmp/radix-cache: completed, gain unknown")
-        #expect(line(.unavailable) == "[manual] uv cache clean at /tmp/radix-cache: unavailable")
-        #expect(line(.failed) == "[manual] uv cache clean at /tmp/radix-cache: failed")
-        #expect(line(.cancelled) == "[manual] uv cache clean at /tmp/radix-cache: cancelled")
-        #expect(line(.timedOut) == "[manual] uv cache clean at /tmp/radix-cache: timed out")
+        #expect(line(.completed(gain: 123)) == "[manual] uv cache clean: completed, observed change 123 B")
+        #expect(line(.completed(gain: nil)) == "[manual] uv cache clean: completed, change unknown")
+        #expect(line(.unavailable) == "[manual] uv cache clean: unavailable")
+        #expect(line(.failed) == "[manual] uv cache clean: failed")
+        #expect(line(.cancelled) == "[manual] uv cache clean: cancelled")
+        #expect(line(.timedOut) == "[manual] uv cache clean: timed out")
     }
 }
 
@@ -473,7 +477,9 @@ struct CleanModelProgressTests {
         #expect(model.isScanning && model.scannedAt == nil)
         #expect(model.estimatedSize(for: .userCaches) == nil)
         #expect(model.estimatedSize(for: first[0].items[0]) == nil)
-        #expect(model.selectedFreedSize == nil)
+        // Without estimates no size is shown, rather than the listed one.
+        #expect(model.shownSize(of: first[0].items) == nil)
+        #expect(model.shownSize(for: first[0]) == nil)
         releaser.yield()
         try await waitUntil { !model.isScanning }
         #expect(model.categories.map(\.id) == first.map(\.id))

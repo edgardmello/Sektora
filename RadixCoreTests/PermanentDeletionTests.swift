@@ -256,7 +256,11 @@ struct PermanentDeletionTests {
             close(file)
         }
 
-        let outcome = try await PermanentDeletion.remove(scannedNode(at: target), at: target) { _ in [] }
+        // lsof cannot cover paths over MAXPATHLEN. Simulate an idle fixture
+        // here to exercise unlinkat and its long-path handling independently.
+        let outcome = try await PermanentDeletion.remove(
+            scannedNode(at: target), at: target, isIdle: { _ in true }
+        ) { _ in [] }
 
         guard case .removed = outcome else {
             Issue.record("The deeply nested folder was not removed.")

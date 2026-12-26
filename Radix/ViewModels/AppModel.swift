@@ -458,15 +458,21 @@ final class AppModel: ObservableObject {
             self?.presentError(error)
         }
         workspaceTour.onStop = { [weak self] in self?.finishWorkspaceTour() }
+        #if !SWIFT_PACKAGE
         Task.detached(priority: .utility) {
             TourPracticeDirectory.removeAbandonedDirectories(in: TourPracticeDirectory.defaultRootURL)
         }
+        #endif
         observeNavigationModel()
         observeScanCoordinator()
         observeMountedVolumes()
         observePreferences()
         observeAutomaticFolderRefresh()
+        #if !SWIFT_PACKAGE
+        clean.onCleanup = { [weak self] url in self?.diskDiagnosis.recordCleanup(at: Date(), url: url) }
+        diskDiagnosis.start()
         clean.startCloneSchedule { [weak self] in self?.isReadOnlyMode ?? true }
+        #endif
     }
 
     isolated deinit {
@@ -474,6 +480,9 @@ final class AppModel: ObservableObject {
     }
 
     func cleanup() {
+        #if !SWIFT_PACKAGE
+        diskDiagnosis.stop()
+        #endif
         deferredCleanupRescan = nil
         cancelDiscardPilePreparation()
         fileTransferReconciliation.cleanup()
@@ -2033,7 +2042,7 @@ final class AppModel: ObservableObject {
         let children = snapshot.treeStore.children(of: folderNodeID).filter {
             ids.contains($0.url.standardizedFileURL.path)
         }
-        guard !children.isEmpty else { return }
+        guard children.count == 1, entries.count == 1 else { return }
         if requestMoveNodesToTrash(children) {
             dismissFolderInsights()
         }
@@ -2227,25 +2236,16 @@ final class AppModel: ObservableObject {
     /// Moves tool selections (large files, clean candidates) to the Trash and
     /// returns the URLs actually moved. Safety-blocked or failed URLs stay in
     /// place. Read-only mode blocks the whole batch.
-    func trashFiles(
-        _ urls: [URL], canMove: @escaping @Sendable (URL) -> Bool = { _ in true }
-    ) async -> [URL] {
-        guard !isReadOnlyMode, !urls.isEmpty else { return [] }
-        let policy = TrashSafetyPolicy.live()
-        return await Task.detached(priority: .userInitiated) {
-            var moved: [URL] = []
-            for url in urls {
-                guard policy.blockReason(for: url) == nil, canMove(url) else { continue }
-                var resultingURL: NSURL?
-                do {
-                    try FileManager.default.trashItem(at: url, resultingItemURL: &resultingURL)
-                    moved.append(url)
-                } catch {
-                    continue
-                }
-            }
-            return moved
-        }.value
+    func trashFiles(_ requests: [ToolTrashRequest]) async -> ToolTrashExecutor.Report {
+        guard !isReadOnlyMode, !requests.isEmpty else { return .init(blocked: requests.map(\.url)) }
+        let report = await ToolTrashExecutor().execute(requests) { [weak self] in
+            await self?.isReadOnlyMode ?? true
+        }
+        for observation in report.observations { clean.onCleanup?(observation.parent) }
+        #if !SWIFT_PACKAGE
+        await CleanupActivityLog.standard.append([CleanupActivityLog.line(for: report)])
+        #endif
+        return report
     }
 
     /// Called by the app scene when the menu bar health panel is toggled, so
@@ -2269,7 +2269,7 @@ final class AppModel: ObservableObject {
         if tool == .largeFiles, largeFiles.scannedAt == nil {
             largeFiles.refresh()
         }
-        if tool == .clean, clean.scannedAt == nil {
+        if tool == .clean, !clean.isScanning, clean.reviewingProject == nil, clean.scannedAt == nil || clean.projectsOnly {
             clean.refresh()
         }
         updateSystemMonitorActivity()
@@ -2278,10 +2278,8 @@ final class AppModel: ObservableObject {
     private func updateSystemMonitorActivity() {
         if activeTool == .systemMonitor || activeTool == .diskDiagnosis || menuBarHealthEnabled {
             systemMonitor.start()
-            diskDiagnosis.start()
         } else {
             systemMonitor.stop()
-            diskDiagnosis.stop()
         }
     }
 
@@ -2429,14 +2427,7 @@ final class AppModel: ObservableObject {
     func requestMovePrimarySelectionToTrash() {
         do {
             let node = try validatedSelectionForMutation()
-            guard node.supportsMoveToTrash(
-                activeTarget: scanCoordinator.selectedTarget,
-                trashSafetyPolicy: scanCoordinator.trashSafetyPolicy
-            ) else {
-                throw FileActionError.unsupported
-            }
-
-            pendingTrashSelection = PendingTrashSelection(nodes: [node])
+            try requestTrashMove(for: [node])
         } catch {
             presentError(error)
         }
@@ -2458,7 +2449,9 @@ final class AppModel: ObservableObject {
             for: nodes,
             activeTarget: scanCoordinator.selectedTarget,
             trashSafetyPolicy: scanCoordinator.trashSafetyPolicy,
-            fileTreeStore: scanCoordinator.fileTreeStore
+            fileTreeStore: scanCoordinator.fileTreeStore,
+            capture: dependencies.systemActions.captureManualPreview,
+            onFailure: { [weak self] error in self?.presentError(error) }
         )
     }
 
@@ -2568,10 +2561,11 @@ final class AppModel: ObservableObject {
             let nodes = pile.nodes
             let policy = scanCoordinator.trashSafetyPolicy
             let verifyIdentity = dependencies.systemActions.verifyTrashIdentity
+            let capture = dependencies.systemActions.captureManualPreview
             let id = UUID()
             let task = Task.detached(priority: .userInitiated) {
                 try TrashFlowController.prepareDiscardPileTrashRequest(
-                    nodes: nodes, action: action, trashSafetyPolicy: policy, verifyIdentity: verifyIdentity
+                    nodes: nodes, action: action, trashSafetyPolicy: policy, capture: capture, verifyIdentity: verifyIdentity
                 )
             }
             discardPilePreparation = (id, task)
@@ -2650,7 +2644,7 @@ final class AppModel: ObservableObject {
             case .cleanup(let selection):
                 if selection.discardPileBatch == nil {
                     let nodes = try validatedNodesForMutation(selection.nodes)
-                    performConfirmedCleanup(PendingTrashSelection(nodes: nodes))
+                    performConfirmedCleanup(PendingTrashSelection(nodes: nodes, directPreviews: selection.directPreviews))
                 } else {
                     try validateSnapshotAllowsMutation()
                     performConfirmedCleanup(selection)
@@ -2728,7 +2722,7 @@ final class AppModel: ObservableObject {
     private func performConfirmedCleanup(_ selection: PendingTrashSelection) {
         switch selection.scope {
         case .directMove, .discardPile(.moveToTrash, _):
-            performConfirmedTrashMove(selection.nodes, discardPileBatch: selection.discardPileBatch)
+            performConfirmedTrashMove(selection)
         case .discardPile(.deletePermanently, let batch):
             guard !workspaceTour.isActive, !isArchiveOperationInProgress, !isExportPanelPresented else {
                 presentError(FileActionError.unsupported)
@@ -2746,10 +2740,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func performConfirmedTrashMove(
-        _ nodes: [FileNodeRecord],
-        discardPileBatch: TrashFlowController.DiscardPileTrashBatch?
-    ) {
+    private func performConfirmedTrashMove(_ selection: PendingTrashSelection) {
+        let nodes = selection.nodes
+        let discardPileBatch = selection.discardPileBatch
         let originalSnapshot = scanCoordinator.snapshot
         let originalSnapshotID = originalSnapshot?.id
         let statsFileTreeStore = originalSnapshot?.treeStore
@@ -2757,6 +2750,7 @@ final class AppModel: ObservableObject {
         trashFlow.startConfirmedMove(
             nodes,
             discardPileBatch: discardPileBatch,
+            directPreviews: selection.directPreviews,
             moveToTrash: dependencies.systemActions.moveToTrash,
             beginMove: {
                 let didHide = trashFlow.hideTrashNodesDuringMove(

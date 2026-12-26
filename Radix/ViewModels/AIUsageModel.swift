@@ -21,13 +21,16 @@ final class AIUsageModel: ObservableObject {
     /// Previous cumulative CPU time per pid, for percent-of-one-core deltas.
     private var cpuSamples: [Int32: (nanos: UInt64, date: Date)] = [:]
     private let customPathsStore: UserDefaultsAIUsageCustomPathsStore
+    private let scanner: (@Sendable () async throws -> AIUsageSnapshot)?
 
     init(
         liveUpdateInterval: Duration = .seconds(10),
-        customPathsStore: UserDefaultsAIUsageCustomPathsStore = UserDefaultsAIUsageCustomPathsStore()
+        customPathsStore: UserDefaultsAIUsageCustomPathsStore = UserDefaultsAIUsageCustomPathsStore(),
+        scanner: (@Sendable () async throws -> AIUsageSnapshot)? = nil
     ) {
         self.liveUpdateInterval = liveUpdateInterval
         self.customPathsStore = customPathsStore
+        self.scanner = scanner
     }
 
     deinit {
@@ -40,24 +43,37 @@ final class AIUsageModel: ObservableObject {
         scanTask?.cancel()
         isScanning = true
         selectedURLs = []
-        let customPaths = customPathsStore.load()
+        let scanner = self.scanner
+        let customPaths = scanner == nil ? customPathsStore.load() : []
         scanTask = Task { [weak self] in
-            let result = try? await AIUsageScanner.scan(customPaths: customPaths)
-            let extras = await Self.sampleSystemExtras()
-            guard let self, !Task.isCancelled else { return }
-            if let result {
-                self.snapshot = result
-                self.cpuSamples = Self.samples(from: result.runningProcesses)
+            let result: AIUsageSnapshot?
+            let extras: (listening: Int?, gpu: Double?)
+            if let scanner {
+                result = try? await scanner()
+                extras = (nil, nil)
+            } else {
+                result = try? await AIUsageScanner.scan(customPaths: customPaths)
+                extras = await Self.sampleSystemExtras()
             }
+            guard let self, !Task.isCancelled else { return }
+            self.snapshot = result
+            self.cpuSamples = Self.samples(from: result?.runningProcesses ?? [])
             self.systemListeningCount = extras.listening
             self.gpuUsage = extras.gpu
             self.isScanning = false
         }
     }
 
+    func cancelScan() {
+        scanTask?.cancel()
+        snapshot = nil
+        selectedURLs = []
+        isScanning = false
+    }
+
     /// Re-checks running processes and ports without re-measuring disk usage.
     func refreshRunningState() async {
-        guard snapshot != nil, !isRefreshingProcesses else { return }
+        guard scanner == nil, snapshot != nil, !isRefreshingProcesses else { return }
         isRefreshingProcesses = true
         defer { isRefreshingProcesses = false }
         let previousSamples = cpuSamples
@@ -86,13 +102,14 @@ final class AIUsageModel: ObservableObject {
             cpuPercents: update.1,
             into: current
         )
+        selectedURLs.formIntersection(selectedLocations.map(\.url))
         cpuSamples = update.2
         systemListeningCount = update.3.listening
         gpuUsage = update.3.gpu
     }
 
     func startLiveUpdates() {
-        guard liveUpdateTask == nil else { return }
+        guard scanner == nil, liveUpdateTask == nil else { return }
         liveUpdateTask = Task { [weak self] in
             while !Task.isCancelled {
                 do {
@@ -152,7 +169,9 @@ final class AIUsageModel: ObservableObject {
         return AIUsageSnapshot(
             tools: merged,
             scannedAt: snapshot.scannedAt,
-            mcpProcesses: mcp.map(withCPU)
+            mcpProcesses: mcp.map(withCPU),
+            reclaim: snapshot.reclaim,
+            isIncomplete: snapshot.isIncomplete
         )
     }
 
@@ -179,22 +198,21 @@ final class AIUsageModel: ObservableObject {
         snapshot?.tools.first { $0.id == id }?.isRunning ?? false
     }
 
-    /// Whether a location may be checked for removal right now. Models of a
-    /// running tool are blocked; caches are always selectable.
+    /// Only complete, idle, catalogued cache measurements can be selected.
     func canSelect(_ location: AIUsageLocation) -> Bool {
-        AIUsageCleanup.canTrash(location, toolRunning: toolRunning(id: location.toolID))
+        !isScanning && location.preview != nil && AIUsageCleanup.canTrash(location, toolRunning: toolRunning(id: location.toolID))
     }
 
     func toggleSelection(_ url: URL) {
         if selectedURLs.contains(url) {
             selectedURLs.remove(url)
-        } else {
+        } else if snapshot?.tools.flatMap(\.locations).contains(where: { $0.url == url && canSelect($0) }) == true {
             selectedURLs.insert(url)
         }
     }
 
     func selectAllCaches() {
-        guard let snapshot else { return }
+        guard !isScanning, let snapshot else { return }
         for location in AIUsageCleanup.reclaimableLocations(of: snapshot) where location.category == .caches {
             selectedURLs.insert(location.url)
         }
@@ -210,7 +228,11 @@ final class AIUsageModel: ObservableObject {
     }
 
     var selectedSize: Int64 {
-        selectedLocations.reduce(0) { $0 + $1.allocatedSize }
+        AIUsageScanner.nonNestedTotal(of: selectedLocations)
+    }
+
+    var selectedRecovery: (bytes: Int64, isPartial: Bool) {
+        snapshot?.reclaim.estimate(for: selectedLocations.map(\.url)) ?? (0, true)
     }
 
     /// Snapshot for presentation only. The move rechecks each tool live.

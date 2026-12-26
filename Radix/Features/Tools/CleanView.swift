@@ -7,7 +7,7 @@ struct CleanView: View {
     let isReadOnly: () -> Bool
     let revealInFinder: (URL) -> Void
     let scanFolder: (URL) -> Void
-    let trash: ([URL]) async -> [URL]
+    let trash: ([CleanItem]) async -> ToolTrashExecutor.Report
     let openSystemMonitor: () -> Void
     let openFullDiskAccessSettings: () -> Void
     let close: () -> Void
@@ -15,14 +15,30 @@ struct CleanView: View {
     private struct PendingCleanup {
         let item: CleanItem
         let command: CacheCleanup
+
+        var description: String {
+            guard let preview = item.nativePreview?.forCommand(command) else {
+                return String(localized: "Tool or cache unavailable.")
+            }
+            let impact = command == .uvPrune ? String(localized: "Remove unused entries") : String(localized: "Clear the entire cache")
+            let variables = preview.destination.keys.sorted().map { "\($0)=\(preview.destination[$0]!)" }
+            let lines = [impact, preview.volume, preview.target.path, preview.executable.path,
+                         preview.arguments.joined(separator: " ")] + variables + [
+                command == .uvPrune || command == .uv ? String(localized: "Reinstalling shared environments may be necessary.") : "",
+                String(localized: "This command bypasses the Trash and cannot be undone.")
+            ]
+            return lines.filter { !$0.isEmpty }.joined(separator: "\n")
+        }
     }
 
     @State private var pendingCleanup: PendingCleanup?
     /// Trash items or snapshots waiting for confirmation; all of one category.
     @State private var pendingDeletion: [CleanItem] = []
+    @State private var confirmedItems: [CleanItem] = []
     @State private var isConfirmingTrash = false
-    @State private var isMovingToTrash = false
+    @StateObject private var move = ToolTrashProgress()
     @State private var isConfirmingCloneDeletion = false
+    @State private var confirmedClones: [CleanItem] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -48,16 +64,7 @@ struct CleanView: View {
             if let report = model.deletionReport, !model.isDeletingPermanently {
                 Text(report.message).padding(.top, 8)
             }
-            if model.failedTrashCount > 0 {
-                Text(
-                    String(
-                        format: String(localized: "%lld items could not be moved to the Trash.", comment: "Clean result: how many selected items could not be moved to the Trash."),
-                        model.failedTrashCount
-                    )
-                )
-                .foregroundStyle(.orange)
-                .padding(.top, 8)
-            }
+            ToolTrashStatus(move: move)
             footer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -71,11 +78,7 @@ struct CleanView: View {
             }
             Button(String(localized: "Cancel"), role: .cancel) {}
         } message: { pending in
-            Text(verbatim: [pending.command.display, pending.item.url.path,
-                String(localized: "This command bypasses the Trash and cannot be undone."),
-                pending.command == .brew ? String(localized: "Homebrew also removes old installed versions.") : "",
-                spaceWarning
-            ].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+            Text(verbatim: pending.description)
         }
         .alert(
             deletionTitle,
@@ -100,21 +103,21 @@ struct CleanView: View {
             isPresented: $isConfirmingCloneDeletion
         ) {
             Button(String(localized: "Delete permanently", comment: "Confirm button for permanently deleting unused browser copies."), role: .destructive) {
-                Task { await model.deleteRemovableClones(readOnly: isReadOnly()) }
+                Task { [confirmedClones] in await model.deleteRemovableClones(confirmedClones, readOnly: isReadOnly()) }
             }
             Button(String(localized: "Cancel"), role: .cancel) {}
         } message: {
             Text(
                 String(
                     format: String(localized: "Frees about %@. Each copy is checked again right before removal, and copies a running browser uses are skipped.", comment: "Confirmation message for permanently deleting unused browser copies: estimated space freed."),
-                    RadixFormatters.size(model.removableClonesFreedSize ?? model.removableClones.reduce(0) { $0 + $1.allocatedSize })
+                    RadixFormatters.size(model.shownSize(of: model.removableClones) ?? 0)
                 )
             )
         }
         .confirmationDialog(
             String(
                 format: String(localized: "Move %lld files to the Trash?", comment: "Confirmation title for trashing selected large files."),
-                model.selectedItems.count
+                confirmedItems.count
             ),
             isPresented: $isConfirmingTrash,
             titleVisibility: .visible
@@ -126,7 +129,8 @@ struct CleanView: View {
             Text(
                 String(
                     format: String(localized: "%@ will be moved to the Trash. You can restore them from there.", comment: "Confirmation message for trashing selected large files."),
-                    RadixFormatters.size(model.selectedSize)
+                    // The size of the files being moved: moving them frees nothing by itself.
+                    RadixFormatters.size(confirmedItems.reduce(0) { $0 + $1.allocatedSize })
                 )
             )
         }
@@ -147,8 +151,14 @@ struct CleanView: View {
                 }
             }
             Spacer()
-            if model.isScanning && !showsScanningPlaceholder {
+            if let project = model.reviewingProject {
+                Label(project.lastPathComponent, systemImage: "folder")
+                    .lineLimit(1).help(project.path)
+                Button(String(localized: "All locations")) { model.refresh() }.disabled(isBusy)
+            }
+            if model.isScanning {
                 ProgressView().controlSize(.small)
+                Button(String(localized: "Cancel")) { model.cancelScan() }
             }
             Button {
                 model.refresh()
@@ -168,7 +178,7 @@ struct CleanView: View {
 
     /// Until a scan lists something, a placeholder replaces the categories.
     private var showsScanningPlaceholder: Bool {
-        model.isScanning && model.categories.allSatisfy { $0.items.isEmpty }
+        model.isScanning && model.scopedCategories.allSatisfy { $0.items.isEmpty }
     }
 
     private var subtitle: String? {
@@ -199,21 +209,14 @@ struct CleanView: View {
         }
     }
 
-    /// "Name · X free · cleaning frees ~Y → ~Z free"; "~" marks values that rest
-    /// on an estimate meaningfully lower than the listed size.
     private func diskLine(_ disk: CleanDiskSummary) -> String {
-        let free = RadixFormatters.size(disk.freeBytes)
-        guard disk.freedBytes > 0 else {
-            return String(
-                format: String(localized: "%1$@ · %2$@ free", comment: "Clean disk summary: disk name and its free space."),
-                disk.name, free
-            )
+        var line = [disk.name, String(localized: "Available now") + " " + RadixFormatters.size(disk.freeBytes),
+                    String(localized: "Estimated immediate recovery") + " ~" + RadixFormatters.size(disk.immediateBytes)]
+        if disk.pendingBytes > 0 {
+            line.append(String(localized: "Pending in Trash") + " ~" + RadixFormatters.size(disk.pendingBytes))
         }
-        let prefix = CleanReclaimIndex.isMeaningfullyLower(freed: disk.freedBytes, listed: disk.listedBytes) ? "~" : ""
-        return String(
-            format: String(localized: "%1$@ · %2$@ free · cleaning frees %3$@ → %4$@ free", comment: "Clean disk summary: disk name, free space now, space cleaning frees there and free space after. The 3rd and 4th values may start with ~ when estimated."),
-            disk.name, free, prefix + RadixFormatters.size(disk.freedBytes), prefix + RadixFormatters.size(disk.freeAfterBytes)
-        )
+        if disk.isPartial { line.append(String(localized: "Partial estimate")) }
+        return line.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -235,14 +238,14 @@ struct CleanView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if model.categories.allSatisfy({ $0.items.isEmpty }), model.unreadableCategories.isEmpty {
+        } else if model.scopedCategories.allSatisfy({ $0.items.isEmpty }), model.unreadableCategories.isEmpty, model.lowSpaceAlerts.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "checkmark.circle")
                     .font(.largeTitle)
                     .foregroundStyle(.secondary)
                 Text(String(localized: "Nothing to clean", comment: "Empty state when no clean candidates were found."))
                     .font(.headline)
-                Text(String(localized: "Your Mac is tidy. Scan again anytime.", comment: "Empty state hint for the clean tool."))
+                Text(String(localized: "No verified cleanup candidates in this scan."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -296,6 +299,17 @@ struct CleanView: View {
                             .font(.callout.monospacedDigit())
                             .lineLimit(1)
                             .truncationMode(.middle)
+                    }
+                }
+                if alert.shortfall > 0 {
+                    Text(verbatim: String(localized: "Still needed") + " · " + RadixFormatters.size(alert.shortfall))
+                        .font(.callout.monospacedDigit().weight(.semibold))
+                    Text(String(localized: "Review media and finished work for archiving.")).font(.caption)
+                    ForEach(model.archiveCandidates(for: alert.id), id: \.self) { url in
+                        Button { revealInFinder(url) } label: {
+                            Label(url.lastPathComponent, systemImage: "folder").lineLimit(1).truncationMode(.middle)
+                        }
+                        .buttonStyle(.link).help(url.path)
                     }
                 }
                 if let swap = alert.swapUsedBytes {
@@ -371,7 +385,8 @@ struct CleanView: View {
                         .foregroundStyle(risk.tint)
                     Text(risk.title)
                         .font(.headline)
-                    Text(RadixFormatters.size(model.size(for: risk)))
+                    Text(verbatim: (risk == .care ? String(localized: "Allocated") : String(localized: "Estimated recovery"))
+                         + " · " + sizeText(model.shownSize(for: risk)))
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -417,7 +432,7 @@ struct CleanView: View {
                             format: String(localized: "%lld items · %@", comment: "Clean category summary: item count and total size."),
                             category.items.count,
                             category.items.allSatisfy(\.hasKnownSize)
-                                ? sizeLabel(listed: category.totalSize, freed: model.estimatedSize(for: category.id))
+                                ? sizeText(model.shownSize(for: category))
                                 : unknownSize
                         )
                     )
@@ -441,10 +456,6 @@ struct CleanView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        if category.items.contains(where: \.deletesPermanently) {
-                            Button(deleteAllTitle(category)) { pendingDeletion = category.items }
-                                .disabled(isBusy || isReadOnly())
-                        }
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
@@ -530,7 +541,6 @@ struct CleanView: View {
     private struct ProjectGroup {
         let root: URL
         let items: [CleanItem]
-        var totalSize: Int64 { items.reduce(0) { $0 + $1.allocatedSize } }
     }
 
     /// Groups build items by their project root, preserving the scanner's order
@@ -549,8 +559,8 @@ struct CleanView: View {
     }
 
     private func projectHeader(_ group: ProjectGroup) -> some View {
-        let urls = group.items.map(\.url)
-        let allSelected = urls.allSatisfy { model.selectedIDs.contains($0) }
+        let urls = group.items.filter(\.canBulkSelect).map(\.url)
+        let allSelected = !urls.isEmpty && urls.allSatisfy { model.selectedIDs.contains($0) }
         return HStack(spacing: 8) {
             Toggle(
                 isOn: Binding(
@@ -562,6 +572,7 @@ struct CleanView: View {
             }
             .toggleStyle(.checkbox)
             .labelsHidden()
+            .disabled(urls.isEmpty || isBusy)
             Image(systemName: "folder")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -576,7 +587,7 @@ struct CleanView: View {
                     .truncationMode(.middle)
             }
             Spacer()
-            Text(RadixFormatters.size(group.totalSize))
+            Text(sizeText(model.shownSize(of: group.items)))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
@@ -587,7 +598,7 @@ struct CleanView: View {
 
     private func itemRow(_ item: CleanItem) -> some View {
         HStack(spacing: 8) {
-            if item.canTrash {
+            if item.canTrash && !model.isScanning {
                 Toggle(
                     isOn: Binding(
                         get: { model.selectedIDs.contains(item.url) },
@@ -598,13 +609,15 @@ struct CleanView: View {
                 }
                 .toggleStyle(.checkbox)
                 .labelsHidden()
+                .accessibilityLabel(Text(item.name))
+                .disabled(isBusy || isReadOnly())
             }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(item.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    if let detail = item.detail {
+                    if let detail = item.cacheOrigin ?? item.detail {
                         Text(detail)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -612,6 +625,9 @@ struct CleanView: View {
                             .padding(.vertical, 1)
                             .background(.quaternary, in: Capsule())
                     }
+                }
+                if item.requiresSeparateReview {
+                    Text(String(localized: "Review one item at a time")).font(.caption).foregroundStyle(.orange)
                 }
                 Text((item.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
                     .font(.caption)
@@ -628,17 +644,16 @@ struct CleanView: View {
                 }
             }
             Spacer()
-            if let command = item.cleanupCommand {
+            if let command = item.cleanupCommand, item.category != .dockerData {
                 VStack(alignment: .trailing) {
-                    Text(verbatim: command.display).font(.caption.monospaced())
-                    if item.category == .dockerData {
-                        Text(String(localized: "VM size only. Prune build cache only.")).font(.caption)
+                    if let preview = item.nativePreview {
+                        Text(verbatim: preview.volume).font(.caption)
+                        Text(verbatim: (command == .uv ? CacheCleanup.uvPrune : command).display)
+                            .font(.caption.monospaced())
                     }
-                    if !model.availableCommands.contains(command) {
-                        Text(command == .npx
-                            ? String(localized: "npm with support for npm cache npx rm is required.")
-                            : String(format: String(localized: "%@ not found"), command.tool))
-                            .font(.caption).foregroundStyle(.orange)
+                    if item.nativePreview == nil {
+                        Text(String(localized: "The selected cache is busy, unavailable or unsupported."))
+                            .font(.caption).foregroundStyle(.secondary)
                     } else if isReadOnly() {
                         Text(FileActionError.readOnlyMode.localizedDescription).font(.caption)
                     }
@@ -647,9 +662,9 @@ struct CleanView: View {
                     uvCleanupButtons(item)
                 } else {
                     Button(String(localized: "Clean cache")) { pendingCleanup = PendingCleanup(item: item, command: command) }
-                        .disabled(!model.availableCommands.contains(command) || isReadOnly() || isBusy)
+                        .disabled(item.nativePreview == nil || isReadOnly() || isBusy)
                 }
-            } else if item.deletesPermanently {
+            } else if item.deletesPermanently && !item.verificationFailed {
                 if let block = item.codeSignBlock {
                     Text(block.message).font(.caption).foregroundStyle(.orange)
                 } else if item.category != .browserCodeSignClones {
@@ -659,7 +674,7 @@ struct CleanView: View {
                     .disabled(isBusy || isReadOnly())
                 }
             } else if !item.canTrash {
-                Text(String(localized: "Size only")).font(.caption).foregroundStyle(.secondary)
+                Label(item.protectionReason, systemImage: "lock").font(.caption).foregroundStyle(.secondary)
             }
             itemSize(item)
         }
@@ -668,22 +683,18 @@ struct CleanView: View {
     }
 
     private func itemSize(_ item: CleanItem) -> some View {
-        let freed = model.estimatedSize(for: item)
-        return VStack(alignment: .trailing, spacing: 0) {
-            Text(item.hasKnownSize ? RadixFormatters.size(item.allocatedSize) : unknownSize)
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
-            if let freed, CleanReclaimIndex.isMeaningfullyLower(freed: freed, listed: item.allocatedSize) {
-                Text(
-                    String(
-                        format: String(localized: "frees ~%@", comment: "Clean item caption: estimated space freed by removing the item."),
-                        RadixFormatters.size(freed)
-                    )
-                )
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+        VStack(alignment: .trailing, spacing: 2) {
+            if item.hasKnownSize, item.category != .browserCodeSignClones {
+                Text(verbatim: String(localized: "Allocated") + " " + RadixFormatters.size(item.allocatedSize))
+                    .font(.caption)
             }
-        }
+            if item.category == .browserCodeSignClones || item.canTrash || item.decision == .permanent {
+                Text(verbatim: "~" + sizeText(model.shownSize(of: [item]))).font(.callout)
+            } else if !item.hasKnownSize {
+                Text(unknownSize).font(.caption)
+            }
+            if model.partial([item]) { Text(String(localized: "Partial estimate")).font(.caption2) }
+        }.monospacedDigit().foregroundStyle(.secondary)
     }
 
     /// Both uv cleanups, each with the space it frees.
@@ -691,32 +702,32 @@ struct CleanView: View {
         VStack(alignment: .trailing, spacing: 4) {
             Button(uvTitle(
                 String(localized: "Remove unused", comment: "uv cache button: runs uv cache prune, which keeps packages that can still be reused."),
-                freed: item.pruneFreedBytes
+                freed: item.nativePreview == nil ? nil : item.pruneFreedBytes
             )) {
                 pendingCleanup = PendingCleanup(item: item, command: .uvPrune)
             }
             .help(Text(verbatim: CacheCleanup.uvPrune.display))
             Button(uvTitle(
                 String(localized: "Remove everything", comment: "uv cache button: runs uv cache clean, which empties the cache."),
-                freed: model.estimatedSize(for: item)
+                freed: model.completeCacheEstimate(item)
             )) {
                 pendingCleanup = PendingCleanup(item: item, command: .uv)
             }
             .help(Text(verbatim: CacheCleanup.uv.display))
         }
         .controlSize(.small)
-        .disabled(!model.availableCommands.contains(.uv) || isReadOnly() || isBusy)
+        .disabled(item.nativePreview == nil || isReadOnly() || isBusy)
     }
 
     private func uvTitle(_ action: String, freed: Int64?) -> String {
         guard let freed else { return action }
         return String(
-            format: String(localized: "%1$@ · frees ~%2$@", comment: "Listed size and estimated space freed."),
+            format: String(localized: "%1$@ · frees ~%2$@", comment: "uv cache button: action and estimated space freed."),
             action, RadixFormatters.size(freed)
         )
     }
 
-    private var isBusy: Bool { model.isCleaning || model.isScanning || isMovingToTrash }
+    private var isBusy: Bool { model.isCleaning || model.isScanning || move.running }
 
     private var unknownSize: String {
         String(localized: "size unknown", comment: "Shown instead of a size for snapshots, because macOS does not report it.")
@@ -731,6 +742,8 @@ struct CleanView: View {
             String(localized: "Snapshots keep recently deleted data on this disk. macOS removes them by itself when space runs low; backups on your backup disk are not affected.", comment: "Explanation of the local Time Machine snapshots category.")
         case .mailAttachments:
             String(localized: "Attachments of 1 MB or more. Mail can download them again only while the message is still on the server.", comment: "Explanation of the Mail attachments category.")
+        case .dependencies:
+            String(localized: "Review one dependency at a time. Reinstalling requires the original local packages and may take several minutes.")
         case .appLeftovers:
             String(localized: "Data of apps that were not found on this Mac, unchanged for 30 days. Check each one: the app may be on a disk that is not connected.", comment: "Explanation of the uninstalled app leftovers category.")
         case .browserCaches where !model.runningBrowsers.isEmpty:
@@ -743,58 +756,38 @@ struct CleanView: View {
         }
     }
 
-    private func deleteAllTitle(_ category: CleanCategoryResult) -> String {
-        guard category.id == .trash else {
-            return String(localized: "Delete all snapshots…", comment: "Button that asks before deleting every local Time Machine snapshot.")
-        }
-        return String(
-            format: String(localized: "Empty Trash (%@)…", comment: "Button that asks before permanently deleting every Trash item: total size."),
-            sizeLabel(listed: category.totalSize, freed: model.estimatedSize(for: category.id))
-        )
-    }
-
     private var deletionTitle: String {
-        pendingDeletion.first?.category == .localSnapshots
-            ? String(format: String(localized: "Delete %lld local snapshots?", comment: "Confirmation title for deleting local Time Machine snapshots."), pendingDeletion.count)
-            : String(format: String(localized: "Delete %lld Trash items permanently?", comment: "Confirmation title for permanently deleting Trash items."), pendingDeletion.count)
+        String(format: String(localized: "Delete %lld Trash items permanently?"), pendingDeletion.count)
     }
 
     private func deletionMessage(_ items: [CleanItem]) -> String {
-        var lines = items.prefix(5).map(\.name)
-        if items.count > lines.count { lines.append("…") }
-        let warning = items.first?.category == .localSnapshots
-            ? String(localized: "You will no longer be able to restore files from these moments without your backup disk. This cannot be undone.", comment: "Confirmation message for deleting local Time Machine snapshots.")
-            : String(
-                format: String(localized: "Frees about %@. This cannot be undone.", comment: "Confirmation message for permanently deleting Trash items: estimated space freed."),
-                RadixFormatters.size(model.freedSize(for: items))
-            )
-        return lines.joined(separator: "\n") + "\n\n" + warning
+        let warning = String(format: String(localized: "Frees about %@. This cannot be undone."),
+                             RadixFormatters.size(model.freedSize(for: items)))
+        return items.map(\.url.path).joined(separator: "\n") + "\n\n" + warning
     }
 
-    /// The listed size, followed by the estimated space freed when there is one
-    /// and it is meaningfully lower.
-    private func sizeLabel(listed: Int64, freed: Int64?) -> String {
-        guard let freed, CleanReclaimIndex.isMeaningfullyLower(freed: freed, listed: listed) else {
-            return RadixFormatters.size(listed)
+    /// A `CleanModel.shownSize` as text; "…" while it is still being measured.
+    private func sizeText(_ size: Int64?) -> String {
+        guard let size else { return "…" }
+        guard size > 0 else {
+            return String(localized: "frees nothing", comment: "Shown instead of a size when removing the items frees no disk space.")
         }
-        return String(
-            format: String(localized: "%1$@ · frees ~%2$@", comment: "Listed size and estimated space freed."),
-            RadixFormatters.size(listed), RadixFormatters.size(freed)
-        )
+        return RadixFormatters.size(size)
     }
 
     private var cloneControls: some View {
         let removable = model.removableClones
         return VStack(alignment: .leading, spacing: 8) {
-            Text(String(localized: "Chromium browsers copy themselves here at each launch or update and often never remove the copies. Unused copies are deleted permanently, because the Trash would not free the space.", comment: "Explanation of browser code-signing copies in the clean tool."))
+            Text(String(localized: "Chromium browsers copy themselves here at each launch or update and often never remove the copies. The copies are clones that share their data with the browser, so they take almost no space. Unused copies are deleted permanently, because the Trash would not free the space.", comment: "Explanation of browser code-signing copies in the clean tool."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 Button(String(
                     format: String(localized: "Delete %lld unused copies (%@)", comment: "Button to permanently delete unused browser copies: count and total size."),
-                    removable.count, sizeLabel(listed: removable.reduce(0) { $0 + $1.allocatedSize }, freed: model.removableClonesFreedSize)
+                    removable.count, sizeText(model.shownSize(of: removable))
                 )) {
+                    confirmedClones = removable
                     isConfirmingCloneDeletion = true
                 }
                 .disabled(removable.isEmpty || isBusy || isReadOnly())
@@ -810,22 +803,16 @@ struct CleanView: View {
     }
 
     private var spaceWarning: String {
-        String(localized: "“Frees” accounts for APFS clones and hard links. Local Time Machine snapshots can keep deleted data on disk for a while.", comment: "Explains how the estimated space freed is measured and why free space can lag behind.")
+        String(localized: "Moving files to the Trash does not free space. Snapshots and shared blocks can delay recovery.")
     }
 
     private var footer: some View {
         HStack(spacing: 10) {
-            if !model.selectedItems.isEmpty {
-                Text(
-                    String(
-                        format: String(localized: "%lld selected · %@", comment: "Selection summary: count and total size."),
-                        model.selectedItems.count, sizeLabel(listed: model.selectedSize, freed: model.selectedFreedSize)
-                    )
-                )
-                .font(.callout.monospacedDigit())
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(.quaternary, in: Capsule())
+            let selected = model.selectedItems
+            if !selected.isEmpty {
+                CleanupSelectionSummary(count: selected.count,
+                                        allocated: selected.reduce(0) { ScanIntegerMath.saturatingAdd($0, $1.allocatedSize) },
+                                        recovery: model.recovery(for: selected))
             }
             Spacer()
             Button(String(localized: "Clear", comment: "Button to clear the large files selection.")) {
@@ -833,9 +820,10 @@ struct CleanView: View {
             }
             .disabled(model.selectedItems.isEmpty)
             Button {
+                confirmedItems = model.selectedItems
                 isConfirmingTrash = true
             } label: {
-                if isMovingToTrash {
+                if move.running {
                     ProgressView()
                         .controlSize(.small)
                 } else {
@@ -850,14 +838,14 @@ struct CleanView: View {
     }
 
     private func moveToTrash() {
-        let urls = model.selectedItems.map(\.url)
+        guard !model.isScanning, confirmedItems == model.selectedItems else { return }
+        let items = confirmedItems
         // A scan's result predates the trash and would list the moved items again.
-        guard !urls.isEmpty, !model.isScanning else { return }
-        isMovingToTrash = true
-        Task {
-            let moved = await trash(urls)
-            model.recordMovedToTrash(moved, requested: urls.count)
-            isMovingToTrash = false
+        guard !items.isEmpty, !isReadOnly() else { return }
+        move.run {
+            let report = await trash(items)
+            await model.recordMovedToTrash(report.moved)
+            return report
         }
     }
 }
@@ -868,7 +856,7 @@ extension CleanRisk {
     var title: String {
         switch self {
         case .safe:
-            String(localized: "Safe to clean", comment: "Risk group title for regenerable data.")
+            String(localized: "Storage and cleanup")
         case .review:
             String(localized: "Review before cleaning", comment: "Risk group title for personal files.")
         case .care:
@@ -879,7 +867,7 @@ extension CleanRisk {
     var subtitle: String {
         switch self {
         case .safe:
-            String(localized: "Regenerable data — apps recreate it as needed.", comment: "Risk group description for regenerable data.")
+            String(localized: "Review generated files separately. Repositories, final products and unverified folders stay protected.")
         case .review:
             String(localized: "Your files — look before removing.", comment: "Risk group description for personal files.")
         case .care:
@@ -948,7 +936,7 @@ extension CleanCategoryID {
         case .dependencies:
             String(localized: "Dependencies", comment: "Clean category for installed dependencies such as node_modules and virtual environments.")
         case .trackedBuildOutput:
-            String(localized: "Committed Build Output", comment: "Clean category for build output that is committed to git.")
+            String(localized: "Protected build files")
         }
     }
 
@@ -982,7 +970,7 @@ private extension CacheCleanupExecutor.Result {
         switch self {
         case .completed(let gain):
             if let gain {
-                return String(format: String(localized: "Free space gained: %@"), RadixFormatters.size(gain))
+                return observedChange(gain)
             }
             return String(localized: "Cleanup finished. Free space could not be measured.")
         case .unavailable:
@@ -1014,18 +1002,30 @@ private extension CodeSignCloneBlock {
 
 private extension PermanentDeletionReport {
     var message: String {
-        String(
-            format: String(localized: "Deleted %1$lld items, %2$lld failed. Free space gained: %3$@", comment: "Result of a permanent deletion: deleted count, failed count and measured free space gained."),
-            removed.count, failed.count, RadixFormatters.size(freedBytes ?? estimatedBytes)
-        )
+        String(format: String(localized: "Deleted %1$lld items, %2$lld failed."), removed.count, failed.count)
+            + " " + observedChange(freedBytes)
     }
 }
 
 private extension CodeSignClonePruneReport {
     var message: String {
-        String(
-            format: String(localized: "Deleted %1$lld copies, skipped %2$lld. Free space gained: %3$@", comment: "Result of deleting browser copies: deleted count, skipped count and measured free space gained."),
-            removed.count, skipped.count + failed.count, RadixFormatters.size(freedBytes ?? removedBytes)
-        )
+        String(format: String(localized: "Deleted %1$lld copies, skipped %2$lld."), removed.count, skipped.count + failed.count)
+            + " " + observedChange(freedBytes)
+    }
+}
+
+private extension CleanItem {
+    var protectionReason: String {
+        if category == .dockerData { return String(localized: "Protected data") }
+        return switch artifactBlock {
+        case .tracked: String(localized: "Tracked by Git")
+        case .outsideRepository: String(localized: "No Git repository")
+        case .submodule: String(localized: "Git submodule")
+        case .untracked: String(localized: "Untracked files")
+        case .unknown: String(localized: "Git status unavailable")
+        case .unverifiedContents: String(localized: "Recreation not verified")
+        case .active: String(localized: "Tool active or status unknown")
+        case nil: decision == .protectedData ? String(localized: "Protected data") : String(localized: "Recreation not verified")
+        }
     }
 }

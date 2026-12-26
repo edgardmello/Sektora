@@ -6,7 +6,7 @@ import Testing
 @MainActor
 @Suite
 struct CleanDiskSummaryTests {
-    private static func reading(
+    private nonisolated static func reading(
         _ name: String, at mountPath: String, uuid: String? = nil, free: Int64,
         isInternal: Bool = true, root: Bool = false
     ) -> VolumeSpaceReading {
@@ -16,7 +16,7 @@ struct CleanDiskSummaryTests {
         )
     }
 
-    private static let readings = [
+    private nonisolated static let readings = [
         reading("Data", at: "/System/Volumes/Data", uuid: "DATA", free: 5_000),
         reading("Macintosh HD", at: "/", uuid: "SYS", free: 5_000, root: true),
         reading("edgard", at: "/Volumes/edgard", uuid: "EXT", free: 70_000, isInternal: false),
@@ -38,7 +38,10 @@ struct CleanDiskSummaryTests {
     func externalPathsMatchOnlyWholeComponents() {
         #expect(diskID("/Volumes/edgard/Dev/node_modules") == "vol:EXT")
         #expect(diskID("/Volumes/edgard") == "vol:EXT")
-        #expect(diskID("/Volumes/edgardX/Dev") == "internal-boot-container")
+        #expect(diskID("/Volumes/edgardX/Dev") == nil)
+        #expect(diskID("/System/Volumes/Data/Volumes/edgard/Dev") == "vol:EXT")
+        #expect(diskID("/System/Volumes/Data/Volumes/offline/Dev") == nil)
+        #expect(CleanDiskSummary.disk(forPath: "/Volumes/edgard/Dev", in: Self.readings.filter(\.isInternal)) == nil)
     }
 
     @Test
@@ -94,6 +97,21 @@ struct CleanDiskSummaryTests {
         #expect(model.diskSummaries.map(\.diskID) == ["internal-boot-container"])
         #expect(model.diskSummaries.first?.freedBytes == 1_000)
         #expect(model.diskSummaries.first?.freeAfterBytes == 6_000)
+    }
+
+    @Test
+    func overlappingSelectionsAndOfflineDisksDoNotInflateTheInternalEstimate() throws {
+        let items = ["/Users/a/cache", "/Users/a/cache/child", "/System/Volumes/Data/Users/a/cache",
+                     "/Volumes/offline/cache"].map { path in
+            CleanItem(url: URL(filePath: path), name: "cache", allocatedSize: 100,
+                      modifiedAt: nil, category: .oldDownloads)
+        }
+        let disks = CleanDiskSummary.summaries(for: items, readings: Self.readings) { Int64($0.count * 30) }
+        let disk = try #require(disks.first)
+        #expect(disks.count == 1)
+        #expect(disk.diskID == DiskSpaceGrouping.bootContainerID)
+        #expect(disk.listedBytes == 100)
+        #expect(disk.freedBytes == 30)
     }
 
     @Test

@@ -12,6 +12,14 @@ final class DiskDiagnosisModel: ObservableObject {
     @Published private(set) var alertSettings: LowSpaceAlertSettings
     @Published private(set) var lastAlertDiskID: String?
     @Published private(set) var isRefreshing = false
+    @Published private(set) var mounted: Set<String> = []
+    @Published private(set) var samplingFolders = false
+    @Published private(set) var coveragePartial = false
+    @Published private(set) var growth = FolderGrowthHistory()
+    @Published private(set) var cleanupDates: [String: Date]
+    private let folderSampler = FolderGrowthSampler()
+    private let foldersURL: URL
+    private var restored = false
 
     /// Set by the app to open the diagnosis screen for the alerting disk.
     var onAlert: ((String) -> Void)?
@@ -19,6 +27,7 @@ final class DiskDiagnosisModel: ObservableObject {
     static let sampleInterval: TimeInterval = 300
     private static let settingsKey = "diskDiagnosis.alertSettings"
     private static let stateKey = "diskDiagnosis.alertState"
+    private static let cleanupKey = "diskDiagnosis.cleanupDates"
 
     private var history: DiskSpaceHistoryStore
     private var alertState: LowSpaceAlertState
@@ -37,7 +46,9 @@ final class DiskDiagnosisModel: ObservableObject {
         self.historyURL = directory.appendingPathComponent("DiskSpaceHistory.json")
         self.defaults = defaults
         self.sampler = sampler
-        self.history = DiskSpaceHistoryStore.load(from: historyURL)
+        self.foldersURL = directory.appendingPathComponent("FolderGrowth.json")
+        self.history = DiskSpaceHistoryStore()
+        self.cleanupDates = defaults.dictionary(forKey: Self.cleanupKey) as? [String: Date] ?? [:]
         self.alertSettings = Self.loadSettings(defaults: defaults)
         self.alertState = Self.loadState(defaults: defaults)
         recomputeTrends()
@@ -72,18 +83,45 @@ final class DiskDiagnosisModel: ObservableObject {
         guard refreshTask == nil else { return }
         isRefreshing = true
         let sampler = self.sampler
+        let first = !restored
+        let historyURL = self.historyURL, foldersURL = self.foldersURL
         refreshTask = Task { [weak self] in
-            let samples = await Task.detached(priority: .utility) { sampler() }.value
+            let (samples, diskHistory, records) = await Task.detached(priority: .utility) {
+                let history = first ? DiskSpaceHistoryStore.load(from: historyURL) : nil
+                let folders = first ? (try? JSONDecoder().decode(
+                    FolderGrowthHistory.self, from: Data(contentsOf: foldersURL)
+                )) : nil
+                return (sampler(), history, folders)
+            }.value
             guard let self else { return }
-            self.ingest(samples, now: Date())
-            self.isRefreshing = false
-            self.refreshTask = nil
+            defer { isRefreshing = false; refreshTask = nil }
+            if let diskHistory { history = diskHistory }
+            if let records { growth = records }
+            restored = true
+            let now = Date()
+            ingest(samples, now: now)
+            let roots = CleanDevRootsStore(defaults: defaults).load()
+            let update = await folderSampler.sample(roots: roots, disks: samples, now: now, cleanup: cleanupDates)
+            samplingFolders = update.pending
+            let oldCount = growth.records.count
+            growth.record(update.rows, now: now)
+            let copy = history
+            let changes = update.rows.isEmpty && oldCount == growth.records.count ? nil : growth
+            let saved = await Task.detached(priority: .utility) {
+                do {
+                    try copy.save(to: historyURL)
+                    if let changes { try JSONEncoder().encode(changes).write(to: foldersURL, options: .atomic) }
+                    return true
+                } catch { return false }
+            }.value
+            coveragePartial = update.partial || !saved
         }
     }
 
     /// Records samples, evaluates the alert edge, and refreshes published trends.
     /// Exposed so tests can drive the model with simulated samples.
     func ingest(_ samples: [DiskSpaceSample], now: Date = Date()) {
+        mounted = Set(samples.map(\.diskID))
         for sample in samples {
             history.record(sample, now: now)
             let decision = LowSpaceAlertEvaluator.evaluate(
@@ -93,13 +131,13 @@ final class DiskDiagnosisModel: ObservableObject {
                 settings: alertSettings,
                 state: &alertState
             )
-            if decision == .fire {
+            if decision == .fire || decision == .critical {
                 lastAlertDiskID = sample.diskID
                 onAlert?(sample.diskID)
             }
         }
         history.prune(now: now)
-        persist()
+        Self.saveState(alertState, defaults: defaults)
         recomputeTrends()
     }
 
@@ -109,6 +147,38 @@ final class DiskDiagnosisModel: ObservableObject {
 
     func selectDisk(_ diskID: String) {
         selectedDiskID = diskID
+    }
+
+    func freeChange(diskID: String, since start: Date?) -> Int64? {
+        guard let start, let last = history.latest(for: diskID),
+              let first = history.history(for: diskID).first(where: { $0.sampledAt >= start }),
+              first.sampledAt < last.sampledAt, first.sampledAt.timeIntervalSince(start) < 86400 else { return nil }
+        return last.freeBytes - first.freeBytes
+    }
+
+    func recordCleanup(at date: Date, url: URL) {
+        let disks = history.diskIDs.compactMap { mounted.contains($0) ? history.latest(for: $0) : nil }
+        guard let id = DiskSpaceSample.owner(of: url, disks: disks)?.diskID else { return }
+        cleanupDates[id] = date
+        defaults.set(cleanupDates, forKey: Self.cleanupKey)
+    }
+
+    func isCritical(_ trend: DiskSpaceTrend) -> Bool {
+        alertSettings.isEnabled && trend.isInternal &&
+            alertSettings.mutedDiskIDs?.contains(trend.diskID) != true &&
+            trend.currentFreeBytes < alertSettings.criticalThresholdBytes
+    }
+
+    func setMuted(_ muted: Bool, diskID: String) {
+        var mutedDisks = alertSettings.mutedDiskIDs ?? []
+        if muted { mutedDisks.insert(diskID) } else { mutedDisks.remove(diskID) }
+        alertSettings.mutedDiskIDs = mutedDisks
+        saveSettings()
+    }
+
+    func setCriticalThresholdGB(_ gb: Double) {
+        alertSettings.criticalThresholdBytes = Int64(gb * 1_000_000_000)
+        saveSettings()
     }
 
     // MARK: Settings
@@ -131,15 +201,13 @@ final class DiskDiagnosisModel: ObservableObject {
     // MARK: Private
 
     private func recomputeTrends() {
-        trends = history.diskIDs.compactMap { DiskSpaceTrendBuilder.trend(for: $0, history: history.history(for: $0)) }
+        trends = history.diskIDs.compactMap { id in
+            guard let first = history.reference(for: id), let last = history.latest(for: id) else { return nil }
+            return DiskSpaceTrendBuilder.trend(for: id, history: [first, last])
+        }
         if selectedDiskID == nil || !trends.contains(where: { $0.diskID == selectedDiskID }) {
             selectedDiskID = trends.first(where: { $0.isInternal })?.diskID ?? trends.first?.diskID
         }
-    }
-
-    private func persist() {
-        try? history.save(to: historyURL)
-        Self.saveState(alertState, defaults: defaults)
     }
 
     private func saveSettings() {

@@ -51,14 +51,7 @@ nonisolated enum LocalSnapshots {
         return process.terminationStatus == 0 ? parse(String(decoding: data, as: UTF8.self)) : []
     }
 
-    static func delete(_ date: String) async -> Bool {
-        guard isDate(date) else { return false }
-        let status = try? await CacheCleanupExecutor.runProcess(
-            tmutil, ["deletelocalsnapshots", date], [:], timeout: .seconds(120)
-        )
-        // tmutil can exit 0 without deleting, so ask again.
-        return status == 0 && !liveDates().contains(date)
-    }
+    // A date is not a volume-scoped identity. Never pass it to a deletion command.
 }
 
 /// Outcome of one confirmed permanent deletion.
@@ -71,40 +64,53 @@ nonisolated struct PermanentDeletionReport: Equatable, Sendable {
 
     var freedBytes: Int64? {
         guard let freeBefore, let freeAfter else { return nil }
-        return max(0, freeAfter - freeBefore)
+        return freeAfter - freeBefore
     }
 }
 
-/// Deletes what the Trash cannot hold: the Trash's own contents and local snapshots.
+/// Permanently removes one individually reviewed Trash entry.
 nonisolated struct PermanentDeleter: Sendable {
     var trashFolders: @Sendable () -> [URL] = { TrashFolders.live() }
     var freeBytes: @Sendable (URL) -> Int64? = { CacheCleanupExecutor.volumeFreeBytes(at: $0) }
     var remove: @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
-    var deleteSnapshot: @Sendable (String) async -> Bool = { await LocalSnapshots.delete($0) }
 
     /// Space is measured on the first item's disk when every item is on it.
-    func delete(_ items: [CleanItem]) async -> PermanentDeletionReport {
+    @concurrent func delete(_ items: [CleanItem], isReadOnly: @Sendable () async -> Bool = { false }) async -> PermanentDeletionReport {
         var report = PermanentDeletionReport()
         let folders = trashFolders()
         let parents = Set(items.map { $0.url.deletingLastPathComponent() })
         let measured = parents.count == 1 ? parents.first : nil
+        let volume = measured.flatMap(CleanupPreview.volumeID)
         report.freeBefore = measured.flatMap(freeBytes)
-        let policy = TrashSafetyPolicy.live()
+        let policy = TrashSafetyPolicy.liveForMutation()
+        guard items.filter({ $0.category == .trash }).count <= 1 else {
+            report.failed = items.map(\.url)
+            return report
+        }
         for item in items {
+            guard !Task.isCancelled, !(await isReadOnly()), item.decision == .permanent else {
+                report.failed.append(item.url)
+                continue
+            }
             let deleted: Bool
             switch item.category {
             case .trash:
-                deleted = Self.isTrashItem(item.url, folders: folders)
-                    && !policy.blocksPermanentDeletion(at: item.url, isDirectory: true)
-                    && (try? remove(item.url)) != nil
-            case .localSnapshots:
-                deleted = await deleteSnapshot(item.name)
+                guard Self.isTrashItem(item.url, folders: folders)
+                    && !policy.blocksSystemRoot(at: item.url)
+                    && !CleanupSafety.protectedContent(item.url)
+                    && !BuildArtifactScanner.hasRepositoryAncestor(item.url)
+                    && item.preview?.validate(item.url) == true,
+                      !Task.isCancelled, !(await isReadOnly()), item.preview?.sameEntry(at: item.url) == true else {
+                    report.failed.append(item.url)
+                    continue
+                }
+                deleted = (try? remove(item.url)) != nil
             default:
                 deleted = false
             }
             if deleted { report.removed.append(item.url) } else { report.failed.append(item.url) }
         }
-        report.freeAfter = measured.flatMap(freeBytes)
+        if let volume, measured.flatMap(CleanupPreview.volumeID) == volume { report.freeAfter = measured.flatMap(freeBytes) }
         return report
     }
 

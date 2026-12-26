@@ -448,12 +448,21 @@ enum SystemIntegration {
         identityVerifier: (FileNodeRecord) -> TrashIdentityVerificationResult,
         trashItem: (URL) throws -> Void
     ) throws -> TrashIdentityVerificationResult {
+        try Task.checkCancellation()
         try validateCanMoveToTrash(node.url)
+        guard node.supportsFileActions, node.isAccessible, node.isSelfAccessible,
+              !BuildArtifactScanner.hasRepositoryAncestor(node.url),
+              CleanupPreview.isIdle(node.url),
+              let preview = CleanupPreview.manual(node.url) else {
+            return .mismatch
+        }
         let verificationResult = identityVerifier(node)
         guard verificationResult == .matches else {
             return verificationResult
         }
 
+        try Task.checkCancellation()
+        guard preview.sameEntry(at: node.url) else { return .mismatch }
         try trashItem(node.url)
         return .matches
     }
@@ -489,7 +498,7 @@ enum SystemIntegration {
     }
 
     nonisolated static func validateCanMoveToTrash(_ url: URL) throws {
-        if let reason = TrashSafetyPolicy.blockReason(for: url) {
+        if let reason = TrashSafetyPolicy.liveForMutation().blockReason(for: url) {
             throw SystemIntegrationError.protectedTrashLocation(path: reason.path)
         }
     }

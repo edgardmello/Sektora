@@ -20,7 +20,7 @@ struct CleanPagingTests {
     }
 
     private func model(with categories: [CleanCategoryResult]) -> CleanModel {
-        let model = CleanModel(codeSignCloneRoot: nil)
+        let model = CleanModel(codeSignCloneRoot: nil, volumeReadings: { [] }, swapUsedBytes: { nil })
         model.apply(CleanScanResult(categories: categories, runningBuildTools: []))
         return model
     }
@@ -65,11 +65,11 @@ struct CleanPagingTests {
     }
 
     @Test
-    func selectAllSelectsHiddenItemsToo() {
+    func selectAllNeverIncludesPersonalDownloads() {
         let downloads = category(.oldDownloads, count: 8_123)
         let model = model(with: [downloads])
 
         model.selectAll(in: .oldDownloads)
-        #expect(model.selectedIDs.count == 8_123)
+        #expect(model.selectedIDs.isEmpty)
     }
 }

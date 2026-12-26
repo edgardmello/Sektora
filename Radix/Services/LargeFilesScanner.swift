@@ -5,6 +5,7 @@ nonisolated struct LargeFileEntry: Equatable, Identifiable, Sendable {
     let name: String
     let allocatedSize: Int64
     let modifiedAt: Date?
+    var preview: CleanupPreview?
 
     nonisolated init(url: URL, name: String, allocatedSize: Int64, modifiedAt: Date?) {
         self.url = url
@@ -27,56 +28,59 @@ nonisolated enum LargeFilesScanner {
         exclusions: CleanScanExclusions = .virtualMachines(),
         progress: (@Sendable (Int) -> Void)? = nil
     ) async throws -> [LargeFileEntry] {
-        let keys: Set<URLResourceKey> = [
-            .totalFileAllocatedSizeKey,
-            .fileAllocatedSizeKey,
-            .isRegularFileKey,
-            .isDirectoryKey,
-            .isSymbolicLinkKey,
-            .contentModificationDateKey
-        ]
+        try await inventory(roots: roots, minimumSize: minimumSize, exclusions: exclusions, progress: progress).entries
+    }
+
+    struct Inventory: Sendable {
+        var entries: [LargeFileEntry]
+        let reclaim: CleanReclaimIndex
+        let isIncomplete: Bool
+    }
+
+    /// The table and the selection estimate reuse the same file attributes.
+    @concurrent
+    static func inventory(
+        roots: [URL] = [FileManager.default.homeDirectoryForCurrentUser],
+        minimumSize: Int64,
+        exclusions: CleanScanExclusions = .virtualMachines(),
+        policy: TrashSafetyPolicy? = nil,
+        progress: (@Sendable (Int) -> Void)? = nil
+    ) async throws -> Inventory {
+        let policy = policy ?? .liveForMutation()
         var entries: [LargeFileEntry] = []
-        var seenPaths: Set<String> = []
+        var reclaims: [URL: ItemReclaim] = [:]
         var examined = 0
-        for root in exclusions.allowedRoots(roots) {
-            guard let enumerator = FileManager.default.enumerator(
-                at: root,
-                includingPropertiesForKeys: Array(keys),
-                options: [.skipsHiddenFiles],
-                errorHandler: { _, _ in true }
-            ) else { continue }
-            while let fileURL = enumerator.nextObject() as? URL {
+        var incomplete = false
+        for root in CleanReclaimIndex.nonOverlapping(exclusions.allowedRoots(roots), url: { $0 }) {
+            try Task.checkCancellation()
+            try CleanTreeWalker.walk(root, skipsHiddenFiles: true, tick: {
                 examined += 1
                 if examined % 4096 == 0 {
                     try Task.checkCancellation()
                     progress?(examined)
                 }
-                guard let values = try? fileURL.resourceValues(forKeys: keys) else { continue }
-                if values.isSymbolicLink == true {
-                    // The enumerator never follows links; skipDescendants() here would skip the next directory.
-                    continue
-                }
-                if values.isDirectory == true && exclusions.contains(fileURL) {
-                    enumerator.skipDescendants()
-                    continue
-                }
-                guard values.isRegularFile == true else { continue }
-                let size = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
-                guard size >= minimumSize else { continue }
-                let path = fileURL.standardizedFileURL.path
-                guard seenPaths.insert(path).inserted else { continue }
-                entries.append(
-                    LargeFileEntry(
-                        url: fileURL,
-                        name: fileURL.lastPathComponent,
-                        allocatedSize: size,
-                        modifiedAt: values.contentModificationDate
-                    )
+            }, shouldDescend: { parent, name in
+                !exclusions.contains(directoryPath: parent, name: name)
+            }, onIncomplete: { incomplete = true }) { file in
+                guard file.allocatedSize >= minimumSize else { return }
+                let url = file.url
+                var entry = LargeFileEntry(
+                    url: url, name: url.lastPathComponent, allocatedSize: file.allocatedSize, modifiedAt: file.modifiedAt
                 )
+                if policy.blockReason(for: url) == nil, !BuildArtifactScanner.hasRepositoryAncestor(url) {
+                    entry.preview = CleanupPreview.capture(url)
+                }
+                if entry.preview != nil {
+                    var tally = ReclaimTally()
+                    tally.addFile(file)
+                    reclaims[url] = tally.finish()
+                }
+                entries.append(entry)
             }
         }
+        try Task.checkCancellation()
         progress?(examined)
         entries.sort { $0.allocatedSize > $1.allocatedSize }
-        return entries
+        return Inventory(entries: entries, reclaim: CleanReclaimIndex(reclaims), isIncomplete: incomplete)
     }
 }

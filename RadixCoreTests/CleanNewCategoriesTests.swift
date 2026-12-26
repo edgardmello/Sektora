@@ -46,30 +46,39 @@ struct CleanNewCategoriesTests {
 
         #expect(Set(UvCachePrune.prunedDirectories(in: cache).map(\.lastPathComponent))
             == ["wheels-v3", ".tmpAAA", "env", "ENVONLY", "ORPHAN"])
-        #expect(UvCachePrune.freedBytes(in: cache, tick: {}) == 5 * 4096)
+        // APFS can withhold sharing metadata. Unknown private bytes must
+        // then stay unknown, even though the candidate list is complete.
+        var expected = ReclaimTally()
+        for path in ["wheels-v3/old/f", ".tmpAAA/f", "environments-v2/env/f", "archive-v0/ENVONLY/f", "archive-v0/ORPHAN/f"] {
+            let file = cache.appendingPathComponent(path)
+            let values = try file.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey])
+            expected.addFile(at: file, allocatedSize: values.allocatedFileSize)
+        }
+        let estimate = expected.finish()
+        let freed = UvCachePrune.freedBytes(in: cache, tick: {})
+        #expect(freed == (estimate.isPartial ? nil : estimate.exclusiveBytes))
     }
 
     @Test
     func uvCleanupDoesNotStartWhileAnotherProcessHoldsTheCache() async throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        let cache = home.appendingPathComponent("uv")
-        try write(4096, to: cache.appendingPathComponent("entry"))
-        try Data().write(to: cache.appendingPathComponent(".lock"))
+        let fixture = try NativeCacheFixture(home: home)
+        let cache = fixture.cache
         let item = CleanItem(url: cache, name: "uv", allocatedSize: 4096, modifiedAt: nil, category: .packageCaches, cleanupCommand: .uv)
         let ran = OSAllocatedUnfairLock(initialState: [[String]]())
-        let executor = CacheCleanupExecutor(
-            resolve: { _ in URL(fileURLWithPath: "/fake/uv") },
-            run: { _, arguments, _, _ in ran.withLock { $0.append(arguments) }; return 0 }
-        )
+        var executor = fixture.executor()
+        executor.run = { _, arguments, _, _ in ran.withLock { $0.append(arguments) }; return 0 }
+        let clean = try #require(executor.preview(item, command: .uv))
+        let prune = try #require(clean.forCommand(.uvPrune))
         let holder = open(cache.path + "/.lock", O_RDWR)
         #expect(flock(holder, LOCK_SH) == 0)
-        #expect(await executor.execute(item) == .inUse)
-        #expect(await executor.execute(item, command: .uvPrune) == .inUse)
+        #expect(await executor.execute(item, preview: clean) == .inUse)
+        #expect(await executor.execute(item, command: .uvPrune, preview: prune) == .inUse)
         close(holder)
-        _ = await executor.execute(item, command: .uvPrune)
-        _ = await executor.execute(item)
-        #expect(await executor.execute(item, command: .npm) == .unavailable)
+        _ = await executor.execute(item, command: .uvPrune, preview: prune)
+        _ = await executor.execute(item, preview: clean)
+        #expect(await executor.execute(item, command: .npm, preview: clean) == .unavailable)
         #expect(ran.withLock { $0 } == [["cache", "prune"], ["cache", "clean"]])
         #expect(CacheCleanup.uv.timeout == nil)
         #expect(CacheCleanup.npm.timeout == .seconds(300))
@@ -100,7 +109,8 @@ struct CleanNewCategoriesTests {
         #expect(scan.unreadable.isEmpty)
         let items = scan.categories.flatMap(\.items)
         for item in items where item.category == .trash || item.category == .localSnapshots {
-            #expect(!item.canTrash && item.deletesPermanently)
+            #expect(!item.canTrash)
+            #expect(item.deletesPermanently == (item.category == .trash))
         }
     }
 
@@ -144,9 +154,9 @@ struct CleanNewCategoriesTests {
         ])
         #expect(names(scan, .userCaches).isEmpty)
         #expect(scan.runningBrowsers == ["Google Chrome"])
-        // Application Support items are ticked one at a time.
+        // Browser activity blocks selection until a new, idle scan.
         let items = try #require(scan.categories.first { $0.id == .browserCaches }).items
-        #expect(items.filter(\.canBulkSelect).map(\.name).sorted() == ["Chrome", "Vivaldi"])
+        #expect(items.filter(\.canBulkSelect).isEmpty)
     }
 
     @Test
@@ -213,11 +223,9 @@ struct CleanNewCategoriesTests {
         let keep = home.appendingPathComponent("Documents/keep.bin")
         try write(4096, to: keep)
         let log = tempLog(home)
-        let snapshots = OSAllocatedUnfairLock(initialState: [String]())
         let model = CleanModel(
             deleter: PermanentDeleter(
-                trashFolders: { [trash] }, freeBytes: { _ in 1 },
-                deleteSnapshot: { date in snapshots.withLock { $0.append(date) }; return true }
+                trashFolders: { [trash] }, freeBytes: { _ in 1 }
             ),
             activityLog: log, volumeReadings: { [] }
         )
@@ -232,13 +240,18 @@ struct CleanNewCategoriesTests {
         #expect(model.deletionReport == nil)
 
         await model.deletePermanently(items + [forged], readOnly: false)
-        #expect(model.deletionReport?.removed.count == 2)
+        #expect(model.deletionReport == nil)
+        await model.deletePermanently(items, readOnly: false)
+        #expect(model.deletionReport?.removed.count == 1)
         #expect(model.deletionReport?.estimatedBytes == 4096)
         #expect(!FileManager.default.fileExists(atPath: trash.path + "/a.bin"))
         #expect(FileManager.default.fileExists(atPath: keep.path))
-        #expect(snapshots.withLock { $0 } == ["2026-12-18-101112"])
+        let snapshot = try #require(model.categories.first { $0.id == .localSnapshots }?.items.first)
+        let blocked = await PermanentDeleter(trashFolders: { [] }, freeBytes: { _ in nil },
+                                             remove: { _ in Issue.record("No volume-bound proof") }).delete([snapshot])
+        #expect(blocked.failed == [snapshot.url])
         #expect(model.emptyCategories.contains(.trash))
-        #expect(try String(contentsOf: log.fileURL, encoding: .utf8).contains("deleted permanently: 2 items, failed 0, estimated 4096 B"))
+        #expect(try String(contentsOf: log.fileURL, encoding: .utf8).contains("deleted permanently: 1 items, failed 0, estimated 4096 B"))
     }
 
     @Test
@@ -251,7 +264,7 @@ struct CleanNewCategoriesTests {
     // MARK: Browser copies
 
     @Test
-    func clonePruneReportsOnlySpaceNotSharedWithTheApp() throws {
+    func clonePruneReportsOnlySpaceNotSharedWithTheApp() async throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let app = home.appendingPathComponent("App/binary")
@@ -259,8 +272,10 @@ struct CleanNewCategoriesTests {
         let clone = home.appendingPathComponent("X/com.google.Chrome.code_sign_clone/code_sign_clone.abc123")
         try write(4096, to: clone.appendingPathComponent("own"))
         try #require(clonefile(app.path, clone.path + "/binary", 0) == 0)
-        let remover = CodeSignCloneRemover(processes: { [SystemProcessInfo(pid: 1, name: "x", executablePath: "/bin/x")] })
-        let report = remover.prune([clone], root: home.appendingPathComponent("X"), requireMinimumAge: false)
+        let remover = CodeSignCloneRemover(processes: { [SystemProcessInfo(pid: 1, name: "x", executablePath: "/bin/x")] },
+                                           verifiedCopy: { _, _ in true })
+        let report = await remover.prune([clone], root: home.appendingPathComponent("X"), requireMinimumAge: false,
+                                   previews: [clone: try #require(CleanupPreview.browserClone(clone))])
         #expect(report.removed.count == 1)
         #expect(report.removedBytes == 4096)
     }

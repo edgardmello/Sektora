@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 nonisolated enum TrashSafetyBlockReason: Equatable, Sendable {
     case protectedRoot(path: String)
@@ -77,6 +78,77 @@ nonisolated struct TrashSafetyPolicy: Sendable {
     }
 
     private let protectedRootPaths: Set<String>
+    private let modelPaths: Set<String>
+
+    // The synchronous UI policy consumes only an in-memory copy. Mutation
+    // workers read the current settings and resolve aliases before acting.
+    private static let additionalModelRoots = OSAllocatedUnfairLock(initialState: [URL]())
+    private static let launchRoots = OSAllocatedUnfairLock(initialState: (expires: ContinuousClock.now, urls: [URL]()))
+
+    private static var isolated: Bool {
+        let process = ProcessInfo.processInfo
+        #if DEBUG
+        if process.environment["SEKTORA_FIXTURE"] == "1" { return true }
+        #endif
+        #if SWIFT_PACKAGE
+        return true
+        #else
+        return process.arguments.first?.contains(".xctest/") == true || process.environment["XCTestConfigurationFilePath"] != nil
+        #endif
+    }
+
+    private static func environmentRoots(_ environment: [String: String]) -> [URL] {
+        AIUsageOverrides.overrideKeys.compactMap {
+            AIUsageOverrides.directory(fromEnvironmentKey: $0, environment: environment)
+        }
+    }
+
+    private static func modelLocations(home: URL) -> [URL] {
+        guard !isolated, home == FileManager.default.homeDirectoryForCurrentUser else { return [] }
+        return UserDefaultsAIUsageCustomPathsStore().load()
+            + environmentRoots(ProcessInfo.processInfo.environment)
+            + additionalModelRoots.withLock { $0 }
+    }
+
+    /// Called once per batch on the mutation worker. Keep both process and
+    /// GUI overrides when they differ. Avoid subprocesses per file in a pile.
+    static func liveForMutation(
+        homeDirectory home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> TrashSafetyPolicy {
+        let currentHome = home == FileManager.default.homeDirectoryForCurrentUser
+        if currentHome && isolated { return TrashSafetyPolicy(homeDirectory: home, protectedLocations: []) }
+        var roots: [URL] = []
+        if currentHome {
+            roots = UserDefaultsAIUsageCustomPathsStore().load() + environmentRoots(ProcessInfo.processInfo.environment)
+            let cached = launchRoots.withLock { $0 }
+            if cached.expires > ContinuousClock.now {
+                roots += cached.urls
+            } else {
+                let urls = environmentRoots(AIUsageOverrides.liveEnvironment())
+                launchRoots.withLock { $0 = (ContinuousClock.now + .seconds(2), urls) }
+                roots += urls
+            }
+        }
+        if let configured = AIUsageConfigOverrides.modelsDirectory(toolID: "lmstudio", home: home) {
+            roots.append(configured)
+        }
+        let protected = includingResolvedAliases(roots)
+        if currentHome { additionalModelRoots.withLock { $0 = protected } }
+        return TrashSafetyPolicy(homeDirectory: home, protectedLocations: protected)
+    }
+
+    /// Resolve only to deny access to another name for a protected item.
+    /// Resolved paths never become additional scan or mutation targets.
+    static func includingResolvedAliases(_ roots: [URL]) -> [URL] {
+        let unique = Set(roots)
+        return Array(unique.union(unique.map { $0.resolvingSymlinksInPath() }))
+    }
+
+    func overlapsModels(_ url: URL) -> Bool {
+        guard !modelPaths.isEmpty else { return false }
+        let path = CleanupSafety.canonical(url)
+        return modelPaths.contains { $0 == "/" || path == $0 || path.hasPrefix($0 + "/") || $0.hasPrefix(path + "/") }
+    }
 
     nonisolated init(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -84,14 +156,16 @@ nonisolated struct TrashSafetyPolicy: Sendable {
             includingResourceValuesForKeys: nil,
             options: []
         ),
-        firmlinkFileURL: URL = TrashSafetyPolicy.defaultFirmlinkFileURL
+        firmlinkFileURL: URL = TrashSafetyPolicy.defaultFirmlinkFileURL,
+        protectedLocations: [URL]? = nil
     ) {
         self.init(
             homeDirectory: homeDirectory,
             mountedVolumeURLs: mountedVolumeURLs,
             firmlinkEntries: firmlinkFileURL == Self.defaultFirmlinkFileURL
                 ? Self.defaultFirmlinkEntries
-                : Self.entriesFromFirmlinkFile(at: firmlinkFileURL)
+                : Self.entriesFromFirmlinkFile(at: firmlinkFileURL),
+            protectedLocations: protectedLocations
         )
     }
 
@@ -101,7 +175,8 @@ nonisolated struct TrashSafetyPolicy: Sendable {
             includingResourceValuesForKeys: nil,
             options: []
         ),
-        firmlinkEntries: [FirmlinkEntry]
+        firmlinkEntries: [FirmlinkEntry],
+        protectedLocations: [URL]? = nil
     ) {
         var paths = Set(Self.staticProtectedRootPaths.map(Self.standardizedPath(forPath:)))
 
@@ -122,6 +197,7 @@ nonisolated struct TrashSafetyPolicy: Sendable {
             }
         }
 
+        modelPaths = Set((protectedLocations ?? Self.modelLocations(home: homeDirectory)).map(CleanupSafety.canonical))
         self.protectedRootPaths = paths
     }
 
@@ -158,15 +234,20 @@ nonisolated struct TrashSafetyPolicy: Sendable {
         live().blockReason(for: url)
     }
 
+    nonisolated func blocksSystemRoot(at url: URL) -> Bool {
+        let path = Self.standardizedPath(for: url)
+        return overlapsModels(url) || protectedRootPaths.contains(path) || protectedRootPaths.contains { $0.hasPrefix(path + "/") }
+    }
+
     nonisolated func blockReason(for url: URL) -> TrashSafetyBlockReason? {
         let path = Self.standardizedPath(for: url)
-        guard protectedRootPaths.contains(path) else { return nil }
+        guard overlapsModels(url) || protectedRootPaths.contains(path) || CleanupSafety.blocksManual(url) else { return nil }
         return .protectedRoot(path: path)
     }
 
     nonisolated func blocksPermanentDeletion(at url: URL, isDirectory: Bool) -> Bool {
         let path = Self.standardizedPath(for: url)
-        return protectedRootPaths.contains(path) ||
+        return overlapsModels(url) || protectedRootPaths.contains(path) || CleanupSafety.blocksManual(url) ||
             (isDirectory && protectedRootPaths.contains { $0.hasPrefix(path + "/") })
     }
 

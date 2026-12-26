@@ -1,14 +1,12 @@
+import Darwin
 import Foundation
 
-/// Finds regenerable build output and installed dependencies inside user-defined
-/// developer roots. A directory is only offered when a project marker nearby
-/// validates it (e.g. `target` requires `Cargo.toml` or `pom.xml`), which avoids
-/// false positives from ambiguous names like `build`, `dist` or `target`.
-/// Nothing here deletes; every candidate is later moved to the Trash by the user.
+/// A project marker identifies a directory to inspect. Only an independent
+/// content check plus a complete Git check can authorize a specific artifact.
 nonisolated enum BuildArtifactScanner {
     nonisolated enum Kind: Sendable {
-        case output       // regenerable build output → safe
-        case dependency   // installed deps/environment → review
+        case output
+        case dependency
     }
 
     nonisolated struct Rule: Sendable {
@@ -34,7 +32,7 @@ nonisolated enum BuildArtifactScanner {
     ]
 
     nonisolated static let rules: [Rule] = [
-        // Regenerable build output (safe).
+        // Possible build output. Broad directories remain inspection-only.
         Rule(name: "target", prefix: nil, kind: .output, markers: ["Cargo.toml", "pom.xml"], label: "Rust/Maven target"),
         Rule(name: ".build", prefix: nil, kind: .output, markers: ["Package.swift"], label: "SwiftPM build"),
         Rule(name: "dist", prefix: nil, kind: .output, markers: ["package.json", "pyproject.toml", "setup.py", "build.gradle", "build.gradle.kts", "pom.xml", "CMakeLists.txt"], label: "dist"),
@@ -66,7 +64,8 @@ nonisolated enum BuildArtifactScanner {
     /// Build tools whose running processes warrant a warning before cleaning.
     nonisolated static let buildToolNames: Set<String> = [
         "cargo", "rustc", "xcodebuild", "swift", "swiftc", "gradle", "mvn",
-        "cmake", "ninja", "make", "go",
+        "cmake", "ninja", "make", "go", "swift-build", "swift-frontend", "swift-driver",
+        "swiftpm", "swift-package", "xcbuild", "xcode", "xcbuildservice", "swift-test",
     ]
 
     nonisolated struct Result: Sendable {
@@ -118,6 +117,7 @@ nonisolated enum BuildArtifactScanner {
         fileManager: FileManager = .default,
         maxDepth: Int = 10,
         exclusions: CleanScanExclusions = .virtualMachines(),
+        gitProbe: ArtifactGitProbe = ArtifactGitProbe(),
         progress: (@Sendable (Int) -> Void)? = nil
     ) async throws -> Result {
         var output: [CleanItem] = []
@@ -126,7 +126,10 @@ nonisolated enum BuildArtifactScanner {
         var examined = 0
         var seen: Set<String> = []  // case-insensitive path dedup (APFS)
 
-        for root in exclusions.allowedRoots(CleanDevRoots.normalized(roots.map(\.path))) {
+        let validRoots = CleanDevRoots.normalized(roots.map(\.path)).filter {
+            ArtifactGitProbe.verifiedPath($0) != nil && !excludedPath($0)
+        }
+        for root in exclusions.allowedRoots(validRoots) {
             try Task.checkCancellation()
             guard fileManager.fileExists(atPath: root.path) else { continue }
             walk(
@@ -137,21 +140,35 @@ nonisolated enum BuildArtifactScanner {
             progress?(examined)
         }
 
-        // Git-tracked output may be a committed/published artifact → review.
-        var tracked: [CleanItem] = []
+        var blocked: [CleanItem] = []
         var safeOutput: [CleanItem] = []
-        for item in output {
+        var reviewDependencies: [CleanItem] = []
+        let live = processes ?? SystemProcessList.allProcesses()
+        let runningTools = runningBuildTools(processes: live)
+        var git = gitProbe
+        for var item in output + dependencies {
             try Task.checkCancellation()
-            if let projectRoot = item.projectRoot, isGitTracked(item.url, projectRoot: projectRoot) {
-                tracked.append(CleanItem(
+            var reason: ArtifactBlock? = item.verificationFailed ? .unknown : validate(&item, git: &git, processes: live)
+            if reason == nil {
+                item.preview = CleanupPreview.capture(item.url)
+                if item.preview == nil { reason = .unknown }
+            }
+            if let reason {
+                var diagnostic = CleanItem(
                     url: item.url, name: item.name, allocatedSize: item.allocatedSize,
                     modifiedAt: item.modifiedAt, category: .trackedBuildOutput,
                     projectRoot: item.projectRoot, detail: item.detail
-                ))
+                )
+                diagnostic.artifactBlock = reason
+                blocked.append(diagnostic)
+                reclaims.removeValue(forKey: item.url)
+            } else if item.category == .dependencies {
+                reviewDependencies.append(item)
             } else {
                 safeOutput.append(item)
             }
         }
+        try Task.checkCancellation()
 
         let sorter: (CleanItem, CleanItem) -> Bool = { lhs, rhs in
             let lp = lhs.projectRoot?.path ?? "", rp = rhs.projectRoot?.path ?? ""
@@ -160,9 +177,9 @@ nonisolated enum BuildArtifactScanner {
         }
         return Result(
             output: safeOutput.sorted(by: sorter),
-            dependencies: dependencies.sorted(by: sorter),
-            trackedOutput: tracked.sorted(by: sorter),
-            runningTools: runningBuildTools(processes: processes),
+            dependencies: reviewDependencies.sorted(by: sorter),
+            trackedOutput: blocked.sorted(by: sorter),
+            runningTools: runningTools,
             reclaims: reclaims
         )
     }
@@ -181,39 +198,51 @@ nonisolated enum BuildArtifactScanner {
         examined: inout Int
     ) {
         guard depth <= maxDepth, !Task.isCancelled else { return }
-        let ownMarkers = markers(in: directory, fileManager: fileManager)
-        let context = ownMarkers.isEmpty ? project : (root: directory, markers: ownMarkers)
-
         guard let children = try? fileManager.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey],
             options: []
         ) else { return }
 
+        var ownMarkers = Set(children.map(\.lastPathComponent)).intersection(markerFiles)
+        if !ownMarkers.contains("Package.swift"), children.contains(where: { $0.pathExtension == "xcodeproj" }),
+           ArtifactContents.hasSwiftProject(directory) { ownMarkers.insert("Package.swift") }
+        let context = ownMarkers.isEmpty ? project : (root: directory, markers: ownMarkers)
         for child in children {
             if Task.isCancelled { return }
             let name = child.lastPathComponent
-            if name == ".git" { continue }
+            if excludedComponent(name) { continue }
             let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            if values?.isSymbolicLink == true { continue }
+            guard values?.isSymbolicLink == false else { continue }
             guard values?.isDirectory == true, !exclusions.contains(child) else { continue }
 
             if let context, let rule = rule(forName: name, markers: context.markers) {
-                let key = child.path.lowercased()
-                guard !seen.contains(key) else { continue }
-                seen.insert(key)
-                examined += 1
-                var tally: ReclaimTally? = ReclaimTally()
-                let measurement = (try? DirectorySizeMeasurer.measure(child, tally: &tally))
-                    ?? DirectorySizeMeasurer.Measurement(allocatedSize: 0, fileCount: 0)
-                reclaims[child] = tally?.finish()
-                let modified = (try? child.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-                let item = CleanItem(
-                    url: child, name: name, allocatedSize: measurement.allocatedSize,
-                    modifiedAt: modified, category: rule.kind == .output ? .buildArtifacts : .dependencies,
-                    projectRoot: context.root, detail: rule.label
-                )
-                if rule.kind == .output { output.append(item) } else { dependencies.append(item) }
+                guard seen.insert(CleanupSafety.canonical(child)).inserted else { continue }
+                let slices = name == ".build" && context.root == directory
+                    ? ArtifactContents.slices(in: directory) : []
+                for candidate in slices.isEmpty ? [child] : slices {
+                    guard !Task.isCancelled else { return }
+                    examined += 1
+                    var tally = ReclaimTally()
+                    var allocated: Int64 = 0
+                    var complete = true
+                    do {
+                        try CleanTreeWalker.walk(candidate, tick: { try Task.checkCancellation() },
+                                                 onIncomplete: { complete = false }) { file in
+                            allocated += file.allocatedSize
+                            tally.addFile(file)
+                        }
+                    } catch { return }
+                    if complete { reclaims[candidate] = tally.finish() }
+                    let modified = (try? candidate.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                    var item = CleanItem(
+                        url: candidate, name: candidate.lastPathComponent, allocatedSize: allocated,
+                        modifiedAt: modified, category: rule.kind == .output ? .buildArtifacts : .dependencies,
+                        projectRoot: context.root, detail: slices.isEmpty ? rule.label : candidate.lastPathComponent
+                    )
+                    item.verificationFailed = !complete
+                    if rule.kind == .output { output.append(item) } else { dependencies.append(item) }
+                }
                 continue  // prune: never descend into a recorded build/deps dir
             }
 
@@ -225,24 +254,80 @@ nonisolated enum BuildArtifactScanner {
         }
     }
 
-    /// True when the directory contains git-tracked files (a committed artifact).
-    /// Ignored or non-repo directories return false. Runs `git ls-files` scoped
-    /// to the project root so it never touches unrelated repositories.
-    nonisolated static func isGitTracked(_ url: URL, projectRoot: URL) -> Bool {
-        let rootPath = projectRoot.standardizedFileURL.path
-        let targetPath = url.standardizedFileURL.path
-        guard targetPath.hasPrefix(rootPath + "/") else { return false }
-        let relative = String(targetPath.dropFirst(rootPath.count + 1))
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = ["-C", rootPath, "ls-files", "--", relative]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return false }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return false }
-        return !data.isEmpty
+    private static func excludedComponent(_ component: String) -> Bool {
+        let name = component.lowercased()
+        return CleanupSafety.reservedName(name) || name == "products" || name == "application support"
+    }
+
+    private static func excludedPath(_ url: URL) -> Bool {
+        CleanupSafety.blocksProject(url) ||
+            url.pathComponents.contains { excludedComponent($0) || isArtifactDirectoryName($0) }
+    }
+
+    static func hasRepositoryAncestor(_ url: URL) -> Bool {
+        var info = stat()
+        let directory = lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+            ? url : url.deletingLastPathComponent()
+        do { return try ArtifactGitProbe.repository(above: directory) != nil }
+        catch { return true }
+    }
+
+    static func canMoveNow(
+        _ item: CleanItem, processes: [SystemProcessInfo] = SystemProcessList.allProcesses()
+    ) -> Bool {
+        guard item.artifactBlock == nil else { return false }
+        var latest = item
+        var git = ArtifactGitProbe()
+        return validate(&latest, git: &git, processes: processes) == nil
+            && latest.artifactReviewOnly == item.artifactReviewOnly
+    }
+
+    private static func validate(
+        _ item: inout CleanItem, git: inout ArtifactGitProbe, processes: [SystemProcessInfo]
+    ) -> ArtifactBlock? {
+        guard let project = item.projectRoot, !excludedPath(project), !CleanupSafety.blocksProject(item.url),
+              item.category == .buildArtifacts || item.category == .dependencies else { return .unknown }
+        let state = git.state(item.url, project: project)
+        guard case .ignored(let reviewOnly) = state else { return state.block ?? .unknown }
+        let python = item.url.lastPathComponent == "__pycache__"
+        let dependency = item.category == .dependencies
+        if dependency {
+            guard ArtifactContents.verifiedNpmCopy(item.url, project: project) else { return .unverifiedContents }
+        } else if python {
+            guard rule(forName: "__pycache__", markers: markers(in: project)) != nil,
+                  bytecodeOnly(item.url) else { return .unverifiedContents }
+        } else {
+            guard ArtifactContents.isGeneratedSwiftCache(item.url, project: project) else { return .unverifiedContents }
+        }
+        guard !processes.isEmpty, runningBuildTools(processes: processes).isEmpty,
+              !processes.contains(where: { process in
+                  let name = (process.name as NSString).lastPathComponent.lowercased()
+                  return (python && name.hasPrefix("python"))
+                      || (dependency && ["node", "npm", "npx", "pnpm", "yarn", "bun"].contains(name))
+                      || process.executablePath.hasPrefix(item.url.path + "/")
+              }) else { return .active }
+        item.artifactReviewOnly = reviewOnly || dependency
+        return nil
+    }
+
+    /// Preserve orphaned bytecode, custom files and links. Each cached module
+    /// needs a sibling source file and a CPython bytecode header.
+    private static func bytecodeOnly(_ url: URL) -> Bool {
+        guard let children = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil),
+              !children.isEmpty else { return false }
+        return children.allSatisfy { child in
+            guard !Task.isCancelled,
+                  let match = child.lastPathComponent.wholeMatch(of: /^([A-Za-z_][A-Za-z_0-9]*)\.cpython-[0-9]{2,3}(?:\.opt-[12])?\.pyc$/)
+            else { return false }
+            let source = url.deletingLastPathComponent().appendingPathComponent(String(match.1) + ".py")
+            var info = stat()
+            guard lstat(source.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
+            let fd = open(child.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+            guard fd >= 0 else { return false }
+            defer { close(fd) }
+            var header = [UInt8](repeating: 0, count: 16)
+            return fstat(fd, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_size > 16
+                && read(fd, &header, 16) == 16 && header[2] == 13 && header[3] == 10
+        }
     }
 }

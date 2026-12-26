@@ -106,6 +106,7 @@ final class TrashFlowController {
         let unavailable: [Unavailable]
         let resolvedURLsByOperationID: [FileNodeRecord.ID: URL]
         let coveredMarks: [FileNodeRecord.ID: [CoveredMark]]
+        let previews: [FileNodeRecord.ID: CleanupPreview]?
 
         func plannedNodes(for operations: [FileNodeRecord]) -> [FileNodeRecord] {
             operations + operations.flatMap { coveredMarks[$0.id]?.map(\.node) ?? [] }
@@ -157,10 +158,13 @@ final class TrashFlowController {
 
         let nodes: [FileNodeRecord]
         let scope: Scope
+        let directPreviews: [FileNodeRecord.ID: CleanupPreview]?
 
-        init(nodes: [FileNodeRecord], scope: Scope = .directMove) {
+        init(nodes: [FileNodeRecord], scope: Scope = .directMove,
+             directPreviews: [FileNodeRecord.ID: CleanupPreview]? = nil) {
             self.nodes = nodes
             self.scope = scope
+            self.directPreviews = directPreviews
         }
 
         var action: DiscardPileCleanupAction {
@@ -212,8 +216,14 @@ final class TrashFlowController {
 
     var onChange: (() -> Void)?
 
+    private var preparingDirectMove: Task<Void, Never>?
+
     var pendingTrashSelection: PendingTrashSelection? {
-        didSet { notifyChanged() }
+        didSet {
+            preparingDirectMove?.cancel()
+            preparingDirectMove = nil
+            notifyChanged()
+        }
     }
 
     var pendingCloudFileAction: PendingCloudFileAction? {
@@ -285,6 +295,7 @@ final class TrashFlowController {
     }
 
     func cancelConfirmedTrashMoves() {
+        preparingDirectMove?.cancel()
         for task in confirmedTrashMoveTasks.values { task.cancel() }
         confirmedPermanentDeletion?.cancel()
     }
@@ -318,7 +329,9 @@ final class TrashFlowController {
         for nodes: [FileNodeRecord],
         activeTarget: ScanTarget?,
         trashSafetyPolicy: TrashSafetyPolicy,
-        fileTreeStore: FileTreeStore?
+        fileTreeStore: FileTreeStore?,
+        capture: (@Sendable (URL) -> CleanupPreview?)? = nil,
+        onFailure: @escaping @MainActor (Error) -> Void = { _ in }
     ) throws {
         guard !isReadOnlyMode else { throw FileActionError.readOnlyMode }
         guard nodes.allSatisfy({
@@ -328,13 +341,53 @@ final class TrashFlowController {
         }
 
         let trashNodes = Self.topLevelTrashNodes(from: nodes, fileTreeStore: fileTreeStore)
-        pendingTrashSelection = PendingTrashSelection(nodes: trashNodes)
+        guard let capture else {
+            pendingTrashSelection = PendingTrashSelection(nodes: trashNodes)
+            return
+        }
+        preparingDirectMove?.cancel()
+        preparingDirectMove = Task { [weak self] in
+            do {
+                let previews = try await Self.prepareDirectMove(trashNodes, capture: capture)
+                guard !Task.isCancelled, self?.isReadOnlyMode == false else { return }
+                self?.pendingTrashSelection = PendingTrashSelection(nodes: trashNodes, directPreviews: previews)
+            } catch {
+                if !Task.isCancelled { onFailure(error) }
+            }
+        }
+    }
+
+    @concurrent
+    private static func prepareDirectMove(
+        _ nodes: [FileNodeRecord], capture: @Sendable (URL) -> CleanupPreview?
+    ) async throws -> [FileNodeRecord.ID: CleanupPreview] {
+        var previews: [FileNodeRecord.ID: CleanupPreview] = [:]
+        for node in nodes {
+            try Task.checkCancellation()
+            guard node.isAccessible, node.isSelfAccessible, let preview = capture(node.url) else {
+                throw FileActionError.unsupported
+            }
+            previews[node.id] = preview
+        }
+        return previews
+    }
+
+    @concurrent
+    private static func validate(
+        _ node: FileNodeRecord, previews: [FileNodeRecord.ID: CleanupPreview]?
+    ) async throws {
+        guard let previews else { return } // injected, non-filesystem actions
+        guard let preview = previews[node.id], preview.validate(node.url) else {
+            try Task.checkCancellation()
+            throw FileActionError.changedSinceScan(path: node.url.path)
+        }
     }
 
     nonisolated static func prepareDiscardPileTrashRequest(
         nodes: [FileNodeRecord],
         action: DiscardPileCleanupAction = .moveToTrash,
         trashSafetyPolicy: TrashSafetyPolicy,
+        capture: (@Sendable (URL) -> CleanupPreview?)? = nil,
         verifyIdentity: (FileNodeRecord) -> TrashIdentityVerificationResult
     ) throws -> PendingTrashSelection {
         guard !nodes.isEmpty else { throw FileActionError.noSelection }
@@ -349,7 +402,7 @@ final class TrashFlowController {
             case .moveToTrash: trashSafetyPolicy.blockReason(for: node.url) != nil
             case .deletePermanently: trashSafetyPolicy.blocksPermanentDeletion(at: node.url, isDirectory: isDirectory)
             }
-            if !node.supportsFileActions || isProtected {
+            if !node.supportsFileActions || !node.isAccessible || !node.isSelfAccessible || isProtected {
                 message = FileActionError.unsupported.localizedDescription
             } else {
                 let hasIdentity = switch action {
@@ -402,12 +455,29 @@ final class TrashFlowController {
                 coveredMarks[covering.id, default: []].append(.init(node: node, relativePath: relativePath))
             }
         }
+        var previews: [FileNodeRecord.ID: CleanupPreview]?
+        if let capture {
+            var authorized: [FileNodeRecord.ID: CleanupPreview] = [:]
+            for (node, _) in operations {
+                try Task.checkCancellation()
+                if let preview = capture(node.url) {
+                    authorized[node.id] = preview
+                } else {
+                    for blocked in [node] + (coveredMarks[node.id]?.map(\.node) ?? []) {
+                        unavailable.append(.init(node: blocked, message: FileActionError.unsupported.localizedDescription))
+                    }
+                }
+            }
+            operations.removeAll { authorized[$0.node.id] == nil }
+            previews = authorized
+        }
         return PendingTrashSelection(
             nodes: operations.map(\.node),
             scope: .discardPile(action, DiscardPileTrashBatch(
                 unavailable: unavailable,
                 resolvedURLsByOperationID: Dictionary(uniqueKeysWithValues: operations.map { ($0.node.id, $0.resolvedURL) }),
-                coveredMarks: coveredMarks
+                coveredMarks: coveredMarks,
+                previews: previews
             ))
         )
     }
@@ -620,6 +690,7 @@ final class TrashFlowController {
     func startConfirmedMove(
         _ nodes: [FileNodeRecord],
         discardPileBatch: DiscardPileTrashBatch? = nil,
+        directPreviews: [FileNodeRecord.ID: CleanupPreview]? = nil,
         moveToTrash: @escaping @MainActor (FileNodeRecord) async throws -> TrashMoveOutcome,
         beginMove: () -> Void,
         onFinish: @escaping @MainActor (_ requested: [FileNodeRecord], _ moved: CompletedTrashMoves, _ actionError: Error?, _ wasCancelled: Bool) -> Void
@@ -640,6 +711,9 @@ final class TrashFlowController {
             for node in nodes {
                 do {
                     try Task.checkCancellation()
+                    try await Self.validate(node, previews: discardPileBatch?.previews ?? directPreviews)
+                    try Task.checkCancellation()
+                    guard self?.isReadOnlyMode == false else { throw FileActionError.readOnlyMode }
                     let outcome = try await moveToTrash(node)
                     if let identityError = Self.fileActionError(for: outcome.verification, node: node) {
                         actionError = identityError
@@ -689,6 +763,9 @@ final class TrashFlowController {
                     guard let url = batch.resolvedURLsByOperationID[node.id] else {
                         throw FileActionError.unsupported
                     }
+                    try await Self.validate(node, previews: batch.previews)
+                    try Task.checkCancellation()
+                    guard self?.isReadOnlyMode == false else { throw FileActionError.readOnlyMode }
                     switch try await delete(node, url, { batch.verifyCoveredMarks(for: node, matches: $0) }) {
                     case .removed(let coveredMarks):
                         completed.removedNodes.append(node)
