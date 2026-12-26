@@ -44,6 +44,7 @@ extension CleanReclaimIndex {
 /// Grouping and selection estimates are computed on the scan worker before
 /// publishing a complete inventory, using a single capacity snapshot.
 nonisolated struct CleanScanEstimates: Sendable {
+    var suggestion: (category: CleanCategoryID, bytes: Int64)?
     var categories: [CleanCategoryID: Int64] = [:]
     var risks: [CleanRisk: Int64] = [:]
     var disks: [CleanDiskSummary] = []
@@ -54,7 +55,15 @@ nonisolated struct CleanScanEstimates: Sendable {
         func disk(for url: URL) -> String? {
             CleanDiskSummary.disk(forPath: url.path, in: readings).map(DiskSpaceGrouping.diskID(for:))
         }
-        for category in visible { categories[category.id] = reclaim.recovery(category.items).bytes }
+        for category in visible {
+            let estimate = reclaim.recovery(category.items)
+            categories[category.id] = estimate.bytes
+            guard [.browserCaches, .packageCaches, .buildArtifacts].contains(category.id),
+                  !estimate.isPartial, estimate.bytes > (suggestion?.bytes ?? 0),
+                  category.items.allSatisfy({ !$0.isCleanable || $0.preview != nil || $0.nativePreview != nil })
+            else { continue }
+            suggestion = (category.id, estimate.bytes)
+        }
         for (risk, group) in Dictionary(grouping: visible, by: \.risk) {
             let items = group.flatMap(\.items)
             if !items.isEmpty { risks[risk] = reclaim.shownSize(items) }

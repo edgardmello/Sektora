@@ -7,12 +7,27 @@ struct MenuBarHealthView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        HealthPanel(monitor: appModel.systemMonitor, aiUsage: appModel.aiUsage, clean: appModel.clean) { tool in
+            appModel.selectTool(tool)
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+}
+
+struct HealthPanel: View {
+    @ObservedObject var monitor: SystemMonitorModel
+    @ObservedObject var aiUsage: AIUsageModel
+    let clean: CleanModel
+    let openTool: (WorkspaceTool) -> Void
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Sektora Health")
                     .font(.headline)
                 Spacer()
-                if appModel.systemMonitor.isRunning {
+                if monitor.isRunning {
                     HStack(spacing: 4) {
                         Circle()
                             .fill(.green)
@@ -24,7 +39,7 @@ struct MenuBarHealthView: View {
                 }
             }
 
-            if let snapshot = appModel.systemMonitor.snapshot {
+            if let snapshot = monitor.snapshot {
                 VStack(spacing: 6) {
                     healthRow(
                         "CPU",
@@ -36,6 +51,9 @@ struct MenuBarHealthView: View {
                         symbolName: "memorychip",
                         value: "\(RadixFormatters.size(snapshot.memoryUsed)) / \(RadixFormatters.size(snapshot.memoryTotal))"
                     )
+                    healthRow("Available memory (estimated)", symbolName: "memorychip", value: snapshot.availableText)
+                    Label(snapshot.wifi.summary, systemImage: "wifi").font(.caption)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     healthRow(
                         "GPU",
                         symbolName: "display",
@@ -70,11 +88,14 @@ struct MenuBarHealthView: View {
             }
 
             Divider()
+            CleanupSuggestionButton(clean: clean) { openTool(.clean) }
+                .buttonStyle(.link)
+                .font(.callout)
 
             VStack(alignment: .leading, spacing: 4) {
                 Label("AI Usage", systemImage: "sparkles")
                     .font(.subheadline)
-                if let aiSnapshot = appModel.aiUsage.snapshot {
+                if let aiSnapshot = aiUsage.snapshot {
                     Text(
                         String(
                             format: String(localized: "%@ across AI tools · %lld running", comment: "Menu bar AI summary: total AI storage and number of running tools."),
@@ -85,7 +106,7 @@ struct MenuBarHealthView: View {
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                } else if appModel.aiUsage.isScanning {
+                } else if aiUsage.isScanning {
                     Text("Measuring AI tool storage…")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -117,28 +138,22 @@ struct MenuBarHealthView: View {
         .padding(14)
         .frame(width: 300)
         .onAppear {
-            appModel.aiUsage.refresh()
+            aiUsage.refresh()
         }
     }
 
-    private func healthRow(_ title: String, symbolName: String, value: String) -> some View {
+    private func healthRow(_ title: LocalizedStringKey, symbolName: String, value: String) -> some View {
         HStack {
             Label(title, systemImage: symbolName)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .frame(width: 92, alignment: .leading)
+                .frame(maxWidth: 128, alignment: .leading)
             Spacer()
             Text(value)
                 .font(.caption.monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-    }
-
-    private func openTool(_ tool: WorkspaceTool) {
-        appModel.selectTool(tool)
-        openWindow(id: "main")
-        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func percentText(_ fraction: Double?) -> String {

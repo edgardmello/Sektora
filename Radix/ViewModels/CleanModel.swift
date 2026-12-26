@@ -28,6 +28,14 @@ final class CleanModel: ObservableObject {
     /// Categories with a folder macOS did not let the last scan read.
     @Published private(set) var unreadableCategories: Set<CleanCategoryID> = []
     private var reclaim = CleanReclaimIndex.empty
+    private var scanSuggestion: (category: CleanCategoryID, bytes: Int64)?
+
+    var suggestion: (category: CleanCategoryID, bytes: Int64)? {
+        guard !isScanning, !isCleaning, !projectsOnly, reviewingProject == nil, scannedAt != nil,
+              let scanSuggestion, !unreadableCategories.contains(scanSuggestion.category) else { return nil }
+        return scanSuggestion
+    }
+
     private var categoryEstimates: [CleanCategoryID: Int64] = [:]
     private var riskSizes: [CleanRisk: Int64] = [:]
     /// Free space now and after cleaning, per disk holding cleanable items. Empty
@@ -176,6 +184,7 @@ final class CleanModel: ObservableObject {
     private func updateEstimates(_ prepared: CleanScanEstimates? = nil) {
         let totals = prepared ?? CleanScanEstimates(scopedCategories, reclaim: reclaim, readings: readings,
                                                     swap: swap, settings: alertSettings(), recentlyTrashed: recentlyTrashed)
+        scanSuggestion = totals.suggestion
         categoryEstimates = totals.categories
         riskSizes = totals.risks
         diskSummaries = totals.disks

@@ -770,7 +770,8 @@ private extension ContentView {
             )
         case .systemMonitor:
             MonitorView(
-                model: appModel.systemMonitor,
+                model: appModel.systemMonitor, clean: appModel.clean,
+                openClean: { appModel.selectTool(.clean) },
                 close: { appModel.selectTool(nil) }
             )
         case .diskDiagnosis:

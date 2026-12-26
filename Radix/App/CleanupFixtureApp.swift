@@ -54,6 +54,10 @@ private struct CleanupFixtureView: View {
             LargeFilesView(model: session.large, revealInFinder: { _ in }, scanFolder: { _ in },
                            trash: { .init(blocked: $0.map(\.url)) }, close: {})
                 .tabItem { tab(.largeFiles) }.tag(WorkspaceTool.largeFiles.id)
+            MonitorView(model: session.monitor, clean: session.clean, openClean: { tool = WorkspaceTool.clean.id }, close: {})
+                .tabItem { tab(.systemMonitor) }.tag(WorkspaceTool.systemMonitor.id)
+            HealthPanel(monitor: session.monitor, aiUsage: session.ai, clean: session.clean) { tool = $0.id }
+                .tabItem { Label("Sektora Health", systemImage: "menubar.rectangle") }.tag("health")
             CleanSettingsPane(store: session.clean.devRootsStore, fixtureHome: session.home)
                 .tabItem { Label("Developer Folders", systemImage: "folder") }.tag("developer-folders")
             DiskDiagnosisView(model: session.diagnosis, highlights: .empty, hasComparison: false,
@@ -71,6 +75,11 @@ private struct CleanupFixtureView: View {
 private final class FixtureSession {
     let defaults: UserDefaults
     let home: URL
+    let monitor = SystemMonitorModel(initial: .init(
+        memoryTotal: 16_000_000_000, memoryUsed: 12_000_000_000, memoryCached: 2_000_000_000,
+        diskTotal: 500_000_000_000, diskAvailable: 9_000_000_000,
+        topProcesses: [.init(pid: 10, name: "Sample", residentBytes: 2_000_000_000, cpuPercent: 15)],
+        wifi: .connected(channel: 36, signal: -80, rate: 540)), release: { 16_000_000 })
     let large = LargeFilesModel()
     let clean: CleanModel
     let ai: AIUsageModel
