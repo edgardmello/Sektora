@@ -263,3 +263,60 @@ struct SystemMonitorSamplerLiveTests {
         }
     }
 }
+struct MonitorRecommendationTests {
+    @Test func availableMemoryDoesNotCountCacheTwice() {
+        #expect(SystemMonitorSnapshot().memoryAvailable == nil)
+        #expect(SystemMonitorSnapshot(memoryTotal: 16, memoryUsed: 12, memoryCached: 2).memoryAvailable == 4)
+        #expect(SystemMonitorSnapshot(memoryTotal: 16, memoryUsed: 17).memoryAvailable == 0)
+    }
+
+    @Test func linkIsIndependentOfAggregateTraffic() {
+        let link = WiFiLink.connected(channel: 36, signal: -80, rate: 540)
+        let snapshot = SystemMonitorMath.makeSnapshot(raw: .init(wifi: link), previous: nil)
+        #expect(snapshot.wifi == link)
+        #expect(snapshot.wifi.weakSignal)
+        #expect(snapshot.networkReceivedRate == nil)
+        #expect(!WiFiLink.connected(channel: 36, signal: nil, rate: nil).weakSignal)
+        #expect(!WiFiLink.connected(channel: 36, signal: -55, rate: 540).weakSignal)
+        #expect(!WiFiLink.disconnected.weakSignal)
+    }
+
+    @Test @MainActor func releaseReportsAllocatorResultWithoutChangingSample() async {
+        let model = SystemMonitorModel(initial: .init(memoryTotal: 16, memoryUsed: 12), release: { 3 })
+        #expect(model.releasedBytes == nil)
+        await model.releaseUnusedMemory()
+        #expect(model.releasedBytes == 3)
+        #expect(model.snapshot?.memoryAvailable == 4)
+        #expect(!model.releasing)
+    }
+
+    @Test @MainActor func cacheSuggestionNeedsEvidenceAndExcludesPersonalFiles() throws {
+        let home = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let url = home.appending(path: "cache")
+        try Data([1]).write(to: url)
+        var cache = CleanItem(url: url, name: "cache", allocatedSize: 8192, modifiedAt: nil, category: .browserCaches)
+        let personal = CleanItem(url: home.appending(path: "film"), name: "film", allocatedSize: 99999,
+                                 modifiedAt: nil, category: .oldDownloads)
+        let model = CleanModel(codeSignCloneRoot: nil, volumeReadings: { [] }, swapUsedBytes: { nil })
+        func apply(_ blocked: Set<CleanCategoryID> = []) {
+            model.apply(.init(categories: [.init(id: .browserCaches, items: [cache]),
+                                           .init(id: .oldDownloads, items: [personal])],
+                              runningBuildTools: [], reclaim: CleanReclaimIndex([
+                                url: ItemReclaim(exclusiveBytes: 4096), personal.url: ItemReclaim(exclusiveBytes: 99999)
+                              ]), unreadable: blocked))
+        }
+        apply()
+        #expect(model.suggestion == nil)
+        cache.preview = CleanupPreview.capture(url)
+        apply()
+        #expect(model.suggestion?.category == .browserCaches)
+        #expect(model.suggestion?.bytes == 4096)
+        #expect(model.selectedIDs.isEmpty)
+        apply([.browserCaches])
+        #expect(model.suggestion == nil)
+        cache.verificationFailed = true
+        apply()
+        #expect(model.suggestion == nil)
+    }
+}

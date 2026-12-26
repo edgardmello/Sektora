@@ -4,6 +4,8 @@ import SwiftUI
 /// plus the processes using the most memory.
 struct MonitorView: View {
     @ObservedObject var model: SystemMonitorModel
+    let clean: CleanModel
+    let openClean: () -> Void
     let close: () -> Void
 
     private let columns = [GridItem(.adaptive(minimum: 280, maximum: 420), spacing: 12)]
@@ -13,19 +15,38 @@ struct MonitorView: View {
             header
             Divider()
             if let snapshot = model.snapshot {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        LazyVGrid(columns: columns, spacing: 12) {
-                            cpuCard(snapshot)
-                            memoryCard(snapshot)
-                            gpuCard(snapshot)
-                            storageCard(snapshot)
-                            networkCard(snapshot)
-                            batteryCard(snapshot)
+                ScrollViewReader { reader in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label("Recommendations", systemImage: "lightbulb").font(.headline)
+                                CleanupSuggestionButton(clean: clean, open: openClean)
+                                if let first = snapshot.topProcesses.first {
+                                    Button {
+                                        reader.scrollTo("processes", anchor: .top)
+                                    } label: {
+                                        Label(String(localized: "Review memory usage") + " · " + first.name
+                                              + " · " + RadixFormatters.size(first.residentBytes), systemImage: "memorychip")
+                                    }
+                                }
+                                if snapshot.wifi.weakSignal {
+                                    Label("Weak Wi-Fi signal. Move closer to the router.", systemImage: "wifi.exclamationmark")
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                            .buttonStyle(.link)
+                            LazyVGrid(columns: columns, spacing: 12) {
+                                cpuCard(snapshot)
+                                memoryCard(snapshot)
+                                gpuCard(snapshot)
+                                storageCard(snapshot)
+                                networkCard(snapshot)
+                                batteryCard(snapshot)
+                            }
+                            processesSection(snapshot).id("processes")
                         }
-                        processesSection(snapshot)
+                        .padding(16)
                     }
-                    .padding(16)
                 }
             } else {
                 VStack(spacing: 12) {
@@ -94,19 +115,26 @@ struct MonitorView: View {
 
     private func memoryCard(_ snapshot: SystemMonitorSnapshot) -> some View {
         MonitorCard(title: String(localized: "Memory", comment: "System monitor card title."), symbolName: "memorychip") {
-            MetricValue(RadixFormatters.size(snapshot.memoryUsed))
+            MetricValue(snapshot.availableText)
+            Text(String(localized: "Available memory (estimated)")).font(.caption).foregroundStyle(.secondary)
             ProgressView(value: snapshot.memoryUsedFraction)
+                .accessibilityLabel(Text("Memory"))
                 .tint(.purple)
-            Text(
-                String(
-                    format: String(localized: "of %@ · %@ cached", comment: "Memory detail: total physical memory and cached files."),
-                    locale: .current,
-                    RadixFormatters.size(snapshot.memoryTotal),
-                    RadixFormatters.size(snapshot.memoryCached)
-                )
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            if snapshot.memoryTotal > 0 {
+                Text(RadixFormatters.size(snapshot.memoryUsed) + " " + String(
+                    format: String(localized: "of %@ · %@ cached"),
+                    RadixFormatters.size(snapshot.memoryTotal), RadixFormatters.size(snapshot.memoryCached)))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Button("Release unused Sektora memory") {
+                Task { await model.releaseUnusedMemory() }
+            }
+            .controlSize(.small)
+            .disabled(model.releasing)
+            if let bytes = model.releasedBytes {
+                Text(String(format: String(localized: "Last release: %@"), RadixFormatters.size(bytes)))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -161,6 +189,14 @@ struct MonitorView: View {
             Text("Received and sent across all interfaces")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Divider()
+            Label(snapshot.wifi.summary, systemImage: "wifi")
+                .font(.callout.monospacedDigit())
+            if case .connected(let channel, _, let rate) = snapshot.wifi {
+                Text(String(format: String(localized: "Channel %lld"), channel)
+                     + (rate.map { " · " + String(format: String(localized: "Link: %lld Mbps"), $0) } ?? ""))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -300,5 +336,44 @@ struct MonitorSparkline: View {
             }
             context.stroke(path, with: .color(color), lineWidth: 1.5)
         }
+    }
+}
+extension SystemMonitorSnapshot {
+    var availableText: String { memoryAvailable.map { RadixFormatters.size($0) } ?? "—" }
+}
+
+extension WiFiLink {
+    var summary: String {
+        switch self {
+        case .unavailable: String(localized: "Wi-Fi unavailable")
+        case .off: String(localized: "Wi-Fi off")
+        case .disconnected: String(localized: "Wi-Fi disconnected")
+        case .connected(_, let signal, _): "Wi-Fi" + (signal.map { " · " + String($0) + " dBm" } ?? "")
+        }
+    }
+}
+
+struct CleanupSuggestionButton: View {
+    @ObservedObject var clean: CleanModel
+    let open: () -> Void
+
+    var body: some View {
+        Button {
+            if let suggestion = clean.suggestion {
+                clean.expandedCategory = suggestion.category
+            } else if !clean.isScanning {
+                clean.refresh()
+            }
+            open()
+        } label: {
+            if let suggestion = clean.suggestion {
+                Label(String(format: String(localized: "Review %@ · estimated %@"), suggestion.category.title,
+                             RadixFormatters.size(suggestion.bytes)), systemImage: "internaldrive")
+            } else {
+                Label(clean.isScanning ? String(localized: "Scanning cleanable data…")
+                      : String(localized: "Scan for removable caches"), systemImage: "magnifyingglass")
+            }
+        }
+        .disabled(clean.isCleaning)
     }
 }

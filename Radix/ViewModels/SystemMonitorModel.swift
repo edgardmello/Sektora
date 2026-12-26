@@ -1,4 +1,5 @@
 import Combine
+import Darwin
 import Foundation
 
 /// Drives the live system monitor. Sampling runs off the main actor; only the
@@ -9,12 +10,28 @@ final class SystemMonitorModel: ObservableObject {
     @Published private(set) var history = MonitorHistory(capacity: 90)
     @Published private(set) var isRunning = false
 
+    @Published private(set) var releasing = false
+    @Published private(set) var releasedBytes: Int64?
+    private let release: @Sendable () -> Int
+
     let sampleInterval: Duration
     private var samplingTask: Task<Void, Never>?
     private var previousRawSample: SystemMonitorRawSample?
 
-    init(sampleInterval: Duration = .seconds(2)) {
+    init(sampleInterval: Duration = .seconds(2), initial: SystemMonitorSnapshot? = nil,
+         release: @escaping @Sendable () -> Int = { malloc_zone_pressure_relief(nil, 0) }) {
+        self.release = release
+        snapshot = initial
         self.sampleInterval = sampleInterval
+    }
+
+    func releaseUnusedMemory() async {
+        guard !releasing else { return }
+        releasing = true
+        releasedBytes = nil
+        let bytes = await Task.detached(priority: .utility, operation: release).value
+        releasedBytes = Int64(max(0, bytes))
+        releasing = false
     }
 
     deinit {

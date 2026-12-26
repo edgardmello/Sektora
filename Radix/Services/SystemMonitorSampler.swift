@@ -1,7 +1,30 @@
+import CoreWLAN
 import Darwin
 import Foundation
 import IOKit
 import IOKit.ps
+
+// Link readings only. Never request location, scan nearby networks or retain identifiers.
+nonisolated enum WiFiLink: Equatable, Sendable {
+    case unavailable, off, disconnected
+    case connected(channel: Int, signal: Int?, rate: Int?)
+
+    static func read() -> Self {
+        guard let device = CWWiFiClient.shared().interface() else { return .unavailable }
+        guard device.powerOn() else { return .off }
+        guard device.serviceActive(), let channel = device.wlanChannel(), channel.channelNumber > 0
+        else { return .disconnected }
+        let signal = device.rssiValue()
+        let rate = device.transmitRate()
+        return .connected(channel: channel.channelNumber, signal: (-127 ... -1).contains(signal) ? signal : nil,
+                          rate: (1 ... 100_000).contains(rate) ? Int(rate.rounded()) : nil)
+    }
+
+    var weakSignal: Bool {
+        if case .connected(_, let signal?, _) = self { return signal < -75 }
+        return false
+    }
+}
 
 // MARK: - Raw counters
 
@@ -120,6 +143,7 @@ nonisolated struct SystemMonitorRawSample: Sendable {
     var gpuUsage: Double?
     var diskCapacity: DiskCapacity?
     var loadAverage: Double?
+    var wifi: WiFiLink = .unavailable
     var sampledAt: Date
 
     nonisolated init(
@@ -132,6 +156,7 @@ nonisolated struct SystemMonitorRawSample: Sendable {
         gpuUsage: Double? = nil,
         diskCapacity: DiskCapacity? = nil,
         loadAverage: Double? = nil,
+        wifi: WiFiLink = .unavailable,
         sampledAt: Date = Date()
     ) {
         self.cpuTicks = cpuTicks
@@ -143,6 +168,7 @@ nonisolated struct SystemMonitorRawSample: Sendable {
         self.gpuUsage = gpuUsage
         self.diskCapacity = diskCapacity
         self.loadAverage = loadAverage
+        self.wifi = wifi
         self.sampledAt = sampledAt
     }
 }
@@ -182,6 +208,7 @@ nonisolated struct SystemMonitorSnapshot: Sendable {
     var networkSentRate: Double?
     var battery: BatterySample?
     var topProcesses: [ProcessUsage]
+    var wifi: WiFiLink = .unavailable
     var sampledAt: Date
 
     nonisolated init(
@@ -200,6 +227,7 @@ nonisolated struct SystemMonitorSnapshot: Sendable {
         networkSentRate: Double? = nil,
         battery: BatterySample? = nil,
         topProcesses: [ProcessUsage] = [],
+        wifi: WiFiLink = .unavailable,
         sampledAt: Date = Date()
     ) {
         self.cpuUsage = cpuUsage
@@ -217,7 +245,14 @@ nonisolated struct SystemMonitorSnapshot: Sendable {
         self.networkSentRate = networkSentRate
         self.battery = battery
         self.topProcesses = topProcesses
+        self.wifi = wifi
         self.sampledAt = sampledAt
+    }
+
+    // Used already excludes reclaimable caches. Do not add them again.
+    var memoryAvailable: Int64? {
+        guard memoryTotal > 0 else { return nil }
+        return memoryTotal - min(memoryTotal, max(0, memoryUsed))
     }
 
     nonisolated var memoryUsedFraction: Double {
@@ -384,6 +419,7 @@ nonisolated enum SystemMonitorMath {
             networkSentRate: networkSentRate,
             battery: raw.battery,
             topProcesses: Array(topProcesses),
+            wifi: raw.wifi,
             sampledAt: raw.sampledAt
         )
     }
@@ -403,6 +439,7 @@ nonisolated enum SystemMonitorSampler {
             gpuUsage: sampleGPUUsage(),
             diskCapacity: sampleDiskCapacity(),
             loadAverage: sampleLoadAverage(),
+            wifi: WiFiLink.read(),
             sampledAt: Date()
         )
     }
