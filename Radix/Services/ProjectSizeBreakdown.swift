@@ -1,10 +1,7 @@
 import Foundation
 
-/// Approximate split of a working tree's allocated size. Builds and dependencies
-/// are regenerable; data (databases, documents, uploads, models) must be
-/// preserved. `sources` is the remainder. Because APFS can share blocks between
-/// clones and snapshots, and parent/child measurements overlap, these numbers
-/// are occupied size — NOT a promise of recoverable space.
+/// Observed allocation by kind. No bucket grants cleanup permission. The
+/// physical estimate comes from the same approved items presented in Clean.
 nonisolated struct ProjectSizeBreakdown: Equatable, Sendable {
     let totalAllocated: Int64
     let sources: Int64
@@ -12,19 +9,18 @@ nonisolated struct ProjectSizeBreakdown: Equatable, Sendable {
     let dependencies: Int64
     let data: Int64
     let isComplete: Bool
+    let lastModified: Date?
 
     nonisolated init(
         totalAllocated: Int64, sources: Int64, builds: Int64,
-        dependencies: Int64, data: Int64, isComplete: Bool = true
+        dependencies: Int64, data: Int64, isComplete: Bool = true, lastModified: Date? = nil
     ) {
         self.totalAllocated = totalAllocated; self.sources = sources
         self.builds = builds; self.dependencies = dependencies
         self.data = data; self.isComplete = isComplete
+        self.lastModified = lastModified
     }
 
-    /// Regenerable portion. Still subject to APFS block sharing — review before
-    /// treating any of it as recoverable.
-    nonisolated var regenerable: Int64 { builds + dependencies }
     nonisolated var hasPreservableData: Bool { data > 0 }
 }
 
@@ -37,79 +33,69 @@ nonisolated enum ProjectSizeBreakdownMeasurer {
         "sqlite", "sqlite3", "db", "duckdb", "realm", "mdb",
     ]
 
+    /// Each file belongs to a single working tree. The directory walk stops
+    /// at other projects and treats dependencies inside a build as part of it.
     nonisolated static func measure(
         _ repo: URL,
         fileManager: FileManager = .default,
-        maxDepth: Int = 8
+        otherProjects: Set<String> = []
     ) -> ProjectSizeBreakdown {
-        let total = (try? DirectorySizeMeasurer.measure(repo))?.allocatedSize ?? 0
-        var builds: Int64 = 0
-        var dependencies: Int64 = 0
-        var data: Int64 = 0
+        var builds: Int64 = 0, dependencies: Int64 = 0, data: Int64 = 0, sources: Int64 = 0
         var complete = true
-        walk(
-            repo, depth: 0, project: nil, maxDepth: maxDepth, fileManager: fileManager,
-            builds: &builds, dependencies: &dependencies, data: &data, complete: &complete
-        )
-        let sources = max(0, total - builds - dependencies - data)
-        return ProjectSizeBreakdown(
-            totalAllocated: total, sources: sources, builds: builds,
-            dependencies: dependencies, data: data, isComplete: complete
-        )
-    }
+        var latest: Date?
+        let rootMarkers = BuildArtifactScanner.markers(in: repo, fileManager: fileManager)
 
-    private nonisolated static func walk(
-        _ directory: URL, depth: Int, project: (root: URL, markers: Set<String>)?,
-        maxDepth: Int, fileManager: FileManager,
-        builds: inout Int64, dependencies: inout Int64, data: inout Int64, complete: inout Bool
-    ) {
-        guard depth <= maxDepth, !Task.isCancelled else { return }
-        let ownMarkers = BuildArtifactScanner.markers(in: directory, fileManager: fileManager)
-        let context = ownMarkers.isEmpty ? project : (root: directory, markers: ownMarkers)
+        func record(_ file: CleanTreeWalker.File) {
+            if let date = file.modifiedAt, date > (latest ?? .distantPast) { latest = date }
+        }
+        func belongsHere(_ parent: String, _ name: String) -> Bool {
+            guard !otherProjects.isEmpty else { return true }
+            return !otherProjects.contains(parent + "/" + name)
+        }
+        func count(_ path: String) -> Int64 {
+            var result: Int64 = 0
+            do {
+                try CleanTreeWalker.walk(URL(filePath: path, directoryHint: .isDirectory),
+                    tick: { try Task.checkCancellation() }, shouldDescend: belongsHere,
+                    onIncomplete: { complete = false }) { file in
+                        record(file)
+                        result += file.allocatedSize
+                    }
+            } catch { complete = false }
+            return result
+        }
 
-        let children: [URL]
         do {
-            children = try fileManager.contentsOfDirectory(
-                at: directory,
-                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-                options: []
-            )
-        } catch {
-            complete = false
-            return
-        }
-
-        for child in children {
-            if Task.isCancelled { return }
-            let name = child.lastPathComponent
-            if name == ".git" { continue }
-            let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            if values?.isSymbolicLink == true { continue }
-            let isDir = values?.isDirectory == true
-
-            if isDir, let context, let rule = BuildArtifactScanner.rule(forName: name, markers: context.markers) {
-                let size = (try? DirectorySizeMeasurer.measure(child))?.allocatedSize ?? 0
-                if rule.kind == .output { builds += size } else { dependencies += size }
-                continue  // prune regenerable trees
+            try CleanTreeWalker.walk(repo, tick: { try Task.checkCancellation() }, shouldDescend: { parent, name in
+                guard belongsHere(parent, name) else { return false }
+                let path = parent + "/" + name
+                if name == ".git" {
+                    sources += count(path)
+                } else if dataDirectoryNames.contains(name.lowercased()) {
+                    data += count(path)
+                } else if BuildArtifactScanner.isArtifactDirectoryName(name) {
+                    let markers = parent == repo.path ? rootMarkers :
+                        BuildArtifactScanner.markers(in: URL(filePath: parent), fileManager: fileManager)
+                    switch BuildArtifactScanner.rule(forName: name, markers: markers.isEmpty ? rootMarkers : markers)?.kind {
+                    case .dependency: dependencies += count(path)
+                    case .output: builds += count(path)
+                    case nil: sources += count(path)
+                    }
+                } else { return true }
+                return false
+            }, onIncomplete: { complete = false }) { file in
+                record(file)
+                if dataFileExtensions.contains((file.path as NSString).pathExtension.lowercased()) {
+                    data += file.allocatedSize
+                } else {
+                    sources += file.allocatedSize
+                }
             }
-
-            if isDir, dataDirectoryNames.contains(name.lowercased()) {
-                data += (try? DirectorySizeMeasurer.measure(child))?.allocatedSize ?? 0
-                continue
-            }
-            if !isDir, dataFileExtensions.contains(child.pathExtension.lowercased()) {
-                data += (try? child.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize.map(Int64.init) ?? 0
-                continue
-            }
-
-            if isDir {
-                walk(
-                    child, depth: depth + 1, project: context, maxDepth: maxDepth,
-                    fileManager: fileManager, builds: &builds, dependencies: &dependencies,
-                    data: &data, complete: &complete
-                )
-            }
-        }
+        } catch { complete = false }
+        return ProjectSizeBreakdown(
+            totalAllocated: sources + builds + dependencies + data, sources: sources, builds: builds,
+            dependencies: dependencies, data: data, isComplete: complete, lastModified: latest
+        )
     }
 }
 
@@ -141,8 +127,6 @@ nonisolated enum BuildBackupDetector {
         in directory: URL, children: [URL], fileManager: FileManager = .default
     ) -> BuildBackupCandidate? {
         // Must not be a Git working tree or a live project root.
-        if GitRepositoryReader.entry(in: directory, fileManager: fileManager) != nil { return nil }
-        if !BuildArtifactScanner.markers(in: directory, fileManager: fileManager).isEmpty { return nil }
         guard !children.isEmpty else { return nil }
 
         var artifactNames: [String] = []

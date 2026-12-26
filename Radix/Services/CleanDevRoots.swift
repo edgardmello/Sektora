@@ -26,9 +26,18 @@ nonisolated enum CleanDevRoots {
 
     /// Common default locations offered as one-tap suggestions in Settings.
     nonisolated static func suggestedRoots(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [URL] {
-        ["Developer", "Projects", "Dev", "Code", "repos"].map {
+        var suggestions = ["Developer", "Projects", "Dev", "Code", "repos"].map {
             home.appendingPathComponent($0, isDirectory: true).standardizedFileURL
         }
+        if let orca = orcaRoot(home: home) { suggestions.append(orca) }
+        return suggestions
+    }
+
+    static func orcaRoot(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
+        let folder = home.appendingPathComponent("orca", isDirectory: true)
+        guard let values = try? folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              values.isDirectory == true, values.isSymbolicLink == false else { return nil }
+        return folder
     }
 }
 
@@ -77,20 +86,22 @@ nonisolated struct CleanScanExclusions: Sendable {
     }
 
     func allowedRoots(_ roots: [URL]) -> [URL] {
-        return roots.map { $0.resolvingSymlinksInPath() }.filter { root in
-            let path = root.path.lowercased()
+        return roots.filter { root in
+            guard CleanupSafety.canonical(root) == CleanupSafety.canonical(root.resolvingSymlinksInPath()),
+                  !CleanupSafety.blocksProject(root) else { return false }
+            let path = root.resolvingSymlinksInPath().path.lowercased()
             return !paths.contains { path == $0 || path.hasPrefix($0 + "/") }
         }
     }
 
     /// Walkers skip links and prune on entry, so only exact matches are needed here.
     func contains(_ directory: URL) -> Bool {
-        names.contains(directory.lastPathComponent.lowercased()) && containsPath(of: directory)
+        CleanupSafety.reservedName(directory.lastPathComponent.lowercased()) || (names.contains(directory.lastPathComponent.lowercased()) && containsPath(of: directory))
     }
 
     /// `contains(_:)` for a walker's subdirectory; builds a URL only when the name matches.
     func contains(directoryPath parent: String, name: String) -> Bool {
-        names.contains(name.lowercased()) && containsPath(of: URL(fileURLWithPath: parent).appendingPathComponent(name))
+        CleanupSafety.reservedName(name.lowercased()) || (names.contains(name.lowercased()) && containsPath(of: URL(fileURLWithPath: parent).appendingPathComponent(name)))
     }
 
     private func containsPath(of directory: URL) -> Bool {

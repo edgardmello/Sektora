@@ -26,12 +26,17 @@ final class LargeFilesModel: ObservableObject {
     @Published private(set) var entries: [LargeFileEntry] = []
     @Published var thresholdIndex = 2
     @Published var sortMode: SortMode = .size
-    @Published var selectedIDs: Set<URL> = []
+    @Published private(set) var selectedIDs: Set<URL> = []
     @Published private(set) var isScanning = false
     @Published private(set) var scannedAt: Date?
     @Published private(set) var examinedFileCount = 0
 
+    @Published private(set) var isIncomplete = false
+    private var reclaim: CleanReclaimIndex = .empty
     private var scanTask: Task<Void, Never>?
+    #if DEBUG
+    var fixtureInventory: LargeFilesScanner.Inventory?
+    #endif
 
     deinit {
         scanTask?.cancel()
@@ -47,7 +52,7 @@ final class LargeFilesModel: ObservableObject {
         let filtered = entries.filter { $0.allocatedSize >= threshold }
         switch sortMode {
         case .size:
-            return filtered.sorted { $0.allocatedSize > $1.allocatedSize }
+            return filtered // The scanner already sorts by descending allocation.
         case .name:
             return filtered.sorted {
                 $0.name.localizedStandardCompare($1.name) == .orderedAscending
@@ -56,50 +61,76 @@ final class LargeFilesModel: ObservableObject {
     }
 
     var selectedEntries: [LargeFileEntry] {
-        visibleEntries.filter { selectedIDs.contains($0.url) }
+        guard !isScanning, !selectedIDs.isEmpty else { return [] }
+        let minimum = threshold
+        return entries.filter { $0.allocatedSize >= minimum && $0.preview != nil && selectedIDs.contains($0.url) }
     }
 
     var selectedSize: Int64 {
-        selectedEntries.reduce(0) { $0 + $1.allocatedSize }
+        selectedEntries.reduce(0) { ScanIntegerMath.saturatingAdd($0, $1.allocatedSize) }
+    }
+
+    var selectedRecovery: (bytes: Int64, isPartial: Bool) {
+        reclaim.estimate(for: selectedEntries.map(\.url))
     }
 
     var visibleTotalSize: Int64 {
-        visibleEntries.reduce(0) { $0 + $1.allocatedSize }
+        let minimum = threshold
+        return entries.reduce(0) { $1.allocatedSize >= minimum ? ScanIntegerMath.saturatingAdd($0, $1.allocatedSize) : $0 }
     }
 
     /// Scans the home directory for files at or above the smallest threshold.
     /// Replaces any in-flight scan; keeps previous results visible meanwhile.
     func refresh() {
         scanTask?.cancel()
+        #if DEBUG
+        if let fixtureInventory { apply(fixtureInventory); return }
+        #endif
         isScanning = true
+        selectedIDs = []
+        examinedFileCount = 0
         let minimum = minimumSize
         scanTask = Task { [weak self] in
             let model = self
-            let result = try? await LargeFilesScanner.scan(minimumSize: minimum) { count in
+            let result = try? await LargeFilesScanner.inventory(minimumSize: minimum) { count in
                 Task { @MainActor in
                     model?.examinedFileCount = count
                 }
             }
             guard let self, !Task.isCancelled else { return }
             if let result {
-                self.entries = result
-                self.scannedAt = Date()
-                self.selectedIDs.formIntersection(Set(result.map(\.url)))
+                self.apply(result)
+            } else {
+                self.cancelScan()
             }
-            self.isScanning = false
         }
+    }
+
+    func apply(_ inventory: LargeFilesScanner.Inventory) {
+        entries = inventory.entries
+        reclaim = inventory.reclaim
+        isIncomplete = inventory.isIncomplete
+        scannedAt = Date()
+        selectedIDs = []
+        isScanning = false
+    }
+
+    func cancelScan() {
+        scanTask?.cancel()
+        entries = []
+        reclaim = .empty
+        selectedIDs = []
+        scannedAt = nil
+        isIncomplete = true
+        isScanning = false
     }
 
     func toggleSelection(_ url: URL) {
         if selectedIDs.contains(url) {
             selectedIDs.remove(url)
-        } else {
+        } else if !isScanning && entries.contains(where: { $0.url == url && $0.allocatedSize >= threshold && $0.preview != nil }) {
             selectedIDs.insert(url)
         }
-    }
-
-    func selectAllVisible() {
-        selectedIDs = Set(visibleEntries.map(\.url))
     }
 
     func clearSelection() {

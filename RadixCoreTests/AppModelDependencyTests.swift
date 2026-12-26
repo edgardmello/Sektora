@@ -1446,32 +1446,22 @@ struct AppModelDependencyTests {
     }
 
     @Test
-    func testDiscardPileTrashWarnsWhenDataVolumePathContainsCloudStorage() async throws {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let library = home.appending(path: "Library", directoryHint: .isDirectory)
-        let dataLibrary = URL(filePath: "/System/Volumes/Data" + library.path, directoryHint: .isDirectory)
-        let cloudRoot = library.appending(path: "CloudStorage", directoryHint: .isDirectory)
+    func testDiscardPileBlocksDataVolumeLibraryBeforeCloudConfirmation() async throws {
+        let library = URL(filePath: "/System/Volumes/Data/Users/fixture/Library", directoryHint: .isDirectory)
         let node = makeTestDirectoryNode(
-            id: dataLibrary.path, name: "Library", children: [],
-            fileIdentity: try ScanMetadataLoader().fileSystemIdentity(at: dataLibrary)
+            id: library.path, name: "Library", children: [],
+            fileIdentity: FileIdentity(device: 1, inode: 2)
         )
         var actions = AppSystemActions.inert
-        actions.verifyTrashIdentity = { SystemIntegration.verifyTrashIdentity($0) }
-        // The volume alias and Library are real; no installed cloud provider is needed.
-        actions.fileExists = { $0.path == cloudRoot.path }
+        actions.fileExists = { _ in true }
         let model = AppModel(dependencies: makeDependencies(systemActions: actions))
         defer { model.cleanup() }
-        let root = makeTestDirectoryNode(id: dataLibrary.deletingLastPathComponent().path, name: "Home", children: [node])
+        let root = makeTestDirectoryNode(id: library.deletingLastPathComponent().path, name: "Home", children: [node])
         let store = FileTreeStore(root: root, childrenByID: [root.id: [node]])
         model.scanState.restoreCompletedSnapshot(makeTestSnapshot(root: root, store: store))
-        try #require(model.addNodesToDiscardPile([node]))
-        await model.requestDiscardPileCleanup(.moveToTrash)
-
-        model.confirmPendingCleanup(.moveToTrash)
-
-        #expect(model.pendingCloudFileAction?.kind == .moveToTrash)
-        #expect(model.pendingCloudFileAction?.cloudImpact == .containsCloudStorage)
-        #expect(model.pendingCloudFileAction?.nodes == [node])
+        #expect(!model.addNodesToDiscardPile([node]))
+        #expect(model.discardPile.isEmpty)
+        #expect(model.pendingCloudFileAction == nil)
     }
 
     @Test
@@ -2603,6 +2593,7 @@ struct AppModelDependencyTests {
         display(displayed, children: [])
         await model.requestDiscardPileCleanup(.moveToTrash)
 
+        try #require(model.pendingTrashSelection?.nodes == [marked])
         model.confirmPendingCleanup(.moveToTrash)
         try await waitUntil("trash and scan reconciliation finish") { !model.trashFlow.isMovingFiles }
 

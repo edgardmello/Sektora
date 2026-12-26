@@ -433,7 +433,11 @@ struct SystemIntegrationTests {
 
     @Test
     func testIdentityBoundTrashMoveVerifiesImmediatelyBeforeNativeMutation() throws {
-        let node = trashTestNode()
+        let fixture = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let item = fixture.appending(path: "test")
+        try Data().write(to: item)
+        let node = trashTestNode(url: item)
         var operationOrder: [String] = []
 
         let result = try SystemIntegration.moveToTrash(

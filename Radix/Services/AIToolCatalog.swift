@@ -2,7 +2,7 @@ import Foundation
 
 /// Broad grouping used to describe what a piece of AI tool storage contains.
 nonisolated enum AIUsageCategory: String, CaseIterable, Sendable {
-    /// Downloaded model weights and VM images. Removal requires the tool to be closed.
+    /// Downloaded model weights. Inventory only.
     case models
     /// Regenerable caches. Generally safe to clear.
     case caches
@@ -119,8 +119,8 @@ nonisolated enum AIToolCatalog {
                 .init(path: "Library/Application Support/Claude/DawnWebGPUCache", category: .caches),
                 .init(path: "Library/Application Support/Claude/DawnGraphiteCache", category: .caches),
                 .init(path: "Library/Application Support/Claude/Shared Dictionary", category: .caches),
-                .init(path: "Library/Application Support/Claude/vm_bundles", category: .models),
-                .init(path: "Library/Application Support/Claude/claude-code-vm", category: .models)
+                .init(path: "Library/Application Support/Claude/vm_bundles", category: .appData),
+                .init(path: "Library/Application Support/Claude/claude-code-vm", category: .appData)
             ]
         ),
         AIToolDefinition(
@@ -162,7 +162,7 @@ nonisolated enum AIToolCatalog {
             pathFragments: ["/@google/gemini-cli/", "/.gemini/antigravity-cli/"],
             locations: [
                 .init(path: ".gemini", category: .appData),
-                .init(path: ".gemini/antigravity-cli/cache", category: .caches)
+                .init(path: ".gemini/antigravity-cli/cache", category: .appData)
             ]
         ),
         AIToolDefinition(
@@ -173,7 +173,7 @@ nonisolated enum AIToolCatalog {
             pathFragments: ["/hermes agent.app/", "/.hermes/"],
             locations: [
                 .init(path: ".hermes", category: .appData),
-                .init(path: ".hermes/cache", category: .caches)
+                .init(path: ".hermes/cache", category: .appData)
             ]
         ),
         AIToolDefinition(

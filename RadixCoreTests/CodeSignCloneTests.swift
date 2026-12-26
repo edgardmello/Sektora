@@ -157,7 +157,7 @@ struct CodeSignCloneTests {
     // MARK: Removal
 
     @Test
-    func pruneRemovesOnlyRemovableClonesAndRechecksProcesses() throws {
+    func pruneRemovesOnlyRemovableClonesAndRechecksProcesses() async throws {
         let root = try makeRoot()
         let old = try makeClone("code_sign_clone.Old000", in: root, ageHours: 48)
         let held = try makeClone("code_sign_clone.Held00", in: root, ageHours: 48)
@@ -165,10 +165,13 @@ struct CodeSignCloneTests {
         let browser = [process(held.appendingPathComponent("Google Chrome.app.bundle/Contents/MacOS/Google Chrome").path)]
         let fixedNow = now
         let remover = CodeSignCloneRemover(
-            processes: { browser }, freeBytes: { _ in 1_000 }, now: { fixedNow }
+            processes: { browser }, freeBytes: { _ in 1_000 }, now: { fixedNow }, verifiedCopy: { _, _ in true }
         )
         // The user saw all three as removable; the recheck must still skip two.
-        let report = remover.prune([old, held, young], root: root, requireMinimumAge: false)
+        let report = await remover.prune([old, held, young], root: root, requireMinimumAge: false,
+                                   previews: [old: try #require(CleanupPreview.browserClone(old)),
+                                              held: try #require(CleanupPreview.browserClone(held)),
+                                              young: try #require(CleanupPreview.browserClone(young))])
         #expect(report.removed == [old])
         #expect(report.skipped.map(\.reason) == [.inUse, .tooRecent])
         #expect(!FileManager.default.fileExists(atPath: old.path))
@@ -178,7 +181,7 @@ struct CodeSignCloneTests {
     }
 
     @Test
-    func pruneRefusesPathsOutsideTheRootAndSymlinks() throws {
+    func pruneRefusesPathsOutsideTheRootAndSymlinks() async throws {
         let root = try makeRoot()
         let elsewhere = try makeRoot()
         let foreign = try makeClone("code_sign_clone.Ab12Cd", in: elsewhere, ageHours: 48)
@@ -186,9 +189,9 @@ struct CodeSignCloneTests {
         let unrelated = unrelated
         let remover = CodeSignCloneRemover(
             processes: { unrelated }, freeBytes: { _ in nil },
-            remove: { _ in Issue.record("Must not remove") }, now: { fixedNow }
+            remove: { _ in Issue.record("Must not remove") }, now: { fixedNow }, verifiedCopy: { _, _ in true }
         )
-        let report = remover.prune([foreign, root, URL(fileURLWithPath: "/")], root: root, requireMinimumAge: false)
+        let report = await remover.prune([foreign, root, URL(fileURLWithPath: "/")], root: root, requireMinimumAge: false)
         #expect(report.removed.isEmpty)
         #expect(report.failed.count == 3)
         #expect(FileManager.default.fileExists(atPath: foreign.path))
@@ -208,7 +211,7 @@ struct CodeSignCloneTests {
     func cleanCategoryListsClonesAsPermanentNonTrashItems() throws {
         let root = try makeRoot()
         try makeClone("code_sign_clone.Old000", in: root, ageHours: 48)
-        let category = CleanScanner.codeSignCloneCategory(root: root, processes: unrelated, now: now)
+        let category = CleanScanner.codeSignCloneCategory(root: root, processes: unrelated, now: now, verifiedCopy: { _, _ in true })
         #expect(category.id.risk == .safe)
         let item = try #require(category.items.first)
         #expect(item.deletesPermanently)
@@ -227,16 +230,16 @@ struct CodeSignCloneTests {
         let fixedNow = now
         let unrelated = unrelated
         let model = CleanModel(
-            cloneRemover: CodeSignCloneRemover(processes: { unrelated }, freeBytes: { _ in 0 }, now: { fixedNow }),
+            cloneRemover: CodeSignCloneRemover(processes: { unrelated }, freeBytes: { _ in 0 }, now: { fixedNow }, verifiedCopy: { _, _ in true }),
             codeSignCloneRoot: root, activityLog: log, defaults: defaults
         )
-        let category = CleanScanner.codeSignCloneCategory(root: root, processes: unrelated, now: now)
+        let category = CleanScanner.codeSignCloneCategory(root: root, processes: unrelated, now: now, verifiedCopy: { _, _ in true })
         model.apply(CleanScanResult(categories: [category], runningBuildTools: []))
         #expect(model.removableClones.count == 1)
 
-        await model.deleteRemovableClones(readOnly: true)
+        await model.deleteRemovableClones(model.removableClones, readOnly: true)
         #expect(FileManager.default.fileExists(atPath: manual.path))
-        await model.deleteRemovableClones(readOnly: false)
+        await model.deleteRemovableClones(model.removableClones, readOnly: false)
         #expect(!FileManager.default.fileExists(atPath: manual.path))
         #expect(model.cloneReport?.removed == [manual])
 
@@ -254,25 +257,25 @@ struct CodeSignCloneTests {
         let text = try String(contentsOf: log.fileURL, encoding: .utf8)
         #expect(text.contains("[manual] code_sign_clone: removed 1"))
         #expect(text.contains("[scheduled] code_sign_clone: removed 1"))
-        #expect(text.contains("removed \(manual.path)"))
+        #expect(!text.contains(manual.path))
     }
 
     @Test
-    func pruneEligibleListsWithoutMeasuringButReportsRemovedBytes() throws {
+    func pruneEligibleListsWithoutMeasuringButReportsRemovedBytes() async throws {
         let root = try makeRoot()
         let clone = try makeClone("code_sign_clone.Old000", in: root, ageHours: 48)
         #expect(CodeSignCloneScanner.clones(in: root, measuringSize: false).map(\.allocatedSize) == [0])
         let fixedNow = now
         let unrelated = unrelated
-        let remover = CodeSignCloneRemover(processes: { unrelated }, freeBytes: { _ in nil }, now: { fixedNow })
-        let report = remover.pruneEligible(root: root, requireMinimumAge: true)
+        let remover = CodeSignCloneRemover(processes: { unrelated }, freeBytes: { _ in nil }, now: { fixedNow }, verifiedCopy: { _, _ in true })
+        let report = await remover.pruneEligible(root: root, requireMinimumAge: true)
         #expect(report.removed == [clone])
         #expect(report.removedBytes > 0)
     }
 
     @MainActor
     @Test
-    func modelLogsAndDropsItemsMovedToTrash() throws {
+    func modelLogsAndDropsItemsMovedToTrash() async throws {
         let base = try makeRoot().deletingLastPathComponent()
         let log = CleanupActivityLog(fileURL: base.appendingPathComponent("cleanup.log"))
         let model = CleanModel(
@@ -288,13 +291,13 @@ struct CodeSignCloneTests {
             CleanCategoryResult(id: .duplicateDownloads, items: [item(.duplicateDownloads)]),
         ], runningBuildTools: []))
 
-        model.recordMovedToTrash([])
+        await model.recordMovedToTrash([])
         #expect(!FileManager.default.fileExists(atPath: log.fileURL.path))
 
-        model.recordMovedToTrash([url])
+        await model.recordMovedToTrash([url])
         #expect(model.categories.allSatisfy { $0.items.isEmpty })
         let text = try String(contentsOf: log.fileURL, encoding: .utf8)
         #expect(text.contains("[manual] moved to Trash: 1 items, 4096 B\n"))
-        #expect(text.contains("  trashed \(url.path)\n"))
+        #expect(!text.contains(url.path))
     }
 }

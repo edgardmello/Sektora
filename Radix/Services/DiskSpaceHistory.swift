@@ -95,7 +95,7 @@ nonisolated enum DiskSpaceGrouping {
 /// Bounded, persisted per-disk free-space history. Retention is limited by both
 /// sample count and age so the store stays lightweight regardless of uptime.
 nonisolated struct DiskSpaceHistoryStore: Codable, Sendable {
-    static let maxSamplesPerDisk = 2_000
+    static let maxSamplesPerDisk = 32 * 24 * 12 // 32 days at five-minute intervals
     static let maxAge: TimeInterval = 90 * 24 * 60 * 60
 
     private(set) var samplesByDisk: [String: [DiskSpaceSample]] = [:]
@@ -116,20 +116,23 @@ nonisolated struct DiskSpaceHistoryStore: Codable, Sendable {
     }
 
     mutating func record(_ sample: DiskSpaceSample, now: Date = Date()) {
-        var samples = samplesByDisk[sample.diskID] ?? []
-        samples.append(sample)
-        samples.sort(by: { (a: DiskSpaceSample, b: DiskSpaceSample) -> Bool in a.sampledAt < b.sampledAt })
+        let id = sample.diskID
         let cutoff = now.addingTimeInterval(-Self.maxAge)
-        samples = samples.filter({ (s: DiskSpaceSample) -> Bool in s.sampledAt >= cutoff })
-        if samples.count > Self.maxSamplesPerDisk {
-            samples = Array(samples.suffix(Self.maxSamplesPerDisk))
+        guard sample.sampledAt >= cutoff else { return }
+        let outOfOrder = (samplesByDisk[id]?.last?.sampledAt ?? .distantPast) > sample.sampledAt
+        samplesByDisk[id, default: []].append(sample)
+        if outOfOrder { samplesByDisk[id]?.sort { $0.sampledAt < $1.sampledAt } }
+        if let first = samplesByDisk[id]?.first, first.sampledAt < cutoff {
+            samplesByDisk[id]?.removeAll { $0.sampledAt < cutoff }
         }
-        samplesByDisk[sample.diskID] = samples
+        let extra = (samplesByDisk[id]?.count ?? 0) - Self.maxSamplesPerDisk
+        if extra > 0 { samplesByDisk[id]?.removeFirst(extra) }
     }
 
     mutating func prune(now: Date = Date()) {
         let cutoff = now.addingTimeInterval(-Self.maxAge)
         for (diskID, samples) in samplesByDisk {
+            guard (samples.first?.sampledAt ?? .distantPast) < cutoff else { continue }
             let retained = samples.filter({ (s: DiskSpaceSample) -> Bool in s.sampledAt >= cutoff })
             if retained.isEmpty {
                 samplesByDisk.removeValue(forKey: diskID)
@@ -142,11 +145,11 @@ nonisolated struct DiskSpaceHistoryStore: Codable, Sendable {
     // MARK: Persistence
 
     static func load(from url: URL) -> DiskSpaceHistoryStore {
-        guard let data = try? Data(contentsOf: url),
-              let store = try? JSONDecoder().decode(DiskSpaceHistoryStore.self, from: data) else {
-            return DiskSpaceHistoryStore()
-        }
-        return store
+        guard let data = try? Data(contentsOf: url) else { return Self() }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode(Self.self, from: data))
+            ?? (try? JSONDecoder().decode(Self.self, from: data)) ?? Self()
     }
 
     func save(to url: URL) throws {

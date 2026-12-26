@@ -6,6 +6,7 @@ import SwiftUI
 /// and reuses the existing file-review actions; it never deletes anything itself.
 struct DiskDiagnosisView: View {
     @ObservedObject var model: DiskDiagnosisModel
+    @State private var window: GrowthWindow = .week
     let highlights: DiskChangeHighlights
     let hasComparison: Bool
     let revealInFinder: (URL) -> Void
@@ -22,6 +23,7 @@ struct DiskDiagnosisView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     trendsSection
+                    growthSection
                     alertSection
                     changesSection
                 }
@@ -85,6 +87,13 @@ struct DiskDiagnosisView: View {
             Label(trend.displayName, systemImage: trend.isInternal ? "internaldrive" : "externaldrive")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            if !model.mounted.contains(trend.diskID) {
+                Label(String(localized: "Disconnected · last reading"), systemImage: "externaldrive.badge.xmark")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if model.isCritical(trend) {
+                Label(String(localized: "Critical space level"), systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.red)
+            }
             Text(String(
                 format: String(localized: "%@ free", comment: "Disk trend headline: current effective free space."),
                 locale: .current,
@@ -131,6 +140,9 @@ struct DiskDiagnosisView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 2))
         .contentShape(Rectangle())
         .onTapGesture { model.selectDisk(trend.diskID) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { model.selectDisk(trend.diskID) }
     }
 
     /// Formats a lost/gained byte count with an explicit sign (loss is positive).
@@ -142,6 +154,60 @@ struct DiskDiagnosisView: View {
             return String(format: String(localized: "+%@", comment: "Disk trend: space regained, shown with a plus sign."), locale: .current, magnitude)
         }
         return magnitude
+    }
+
+    @ViewBuilder private var growthSection: some View {
+        if let disk = selectedTrend {
+            let start = window.start(now: Date(), cleanup: model.cleanupDates[disk.diskID])
+            let rows = model.growth.changes(diskID: disk.diskID, start: start, now: Date())
+            let connected = model.mounted.contains(disk.diskID)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(String(localized: "Growth in developer folders")).font(.headline)
+                Picker(String(localized: "Period"), selection: $window) {
+                    Text(String(localized: "Today")).tag(GrowthWindow.today)
+                    Text(String(localized: "7 days")).tag(GrowthWindow.week)
+                    Text(String(localized: "30 days")).tag(GrowthWindow.month)
+                    Text(String(localized: "Since cleanup")).tag(GrowthWindow.cleanup)
+                }.pickerStyle(.segmented).labelsHidden()
+                if let free = model.freeChange(diskID: disk.diskID, since: start) {
+                    LabeledContent(String(localized: "Free-space change"), value: signedSize(-free))
+                        .font(.callout.monospacedDigit())
+                }
+                if model.samplingFolders {
+                    Label(String(localized: "Sampling folders in stages…"), systemImage: "clock")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if model.coveragePartial || rows.contains(where: \.hasGap) {
+                    Label(String(localized: "Partial coverage or gaps in the history"), systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+                if rows.isEmpty || start == nil {
+                    Text(String(localized: "No baseline for this period yet. Only approved developer folders are sampled."))
+                        .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Text(String(localized: "Measured growth · files created in 7 days · source unknown"))
+                        .font(.caption).foregroundStyle(.secondary)
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(rows) { row in
+                            growthRow(row, mount: connected ? disk.mountPath : nil)
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.4)))
+        }
+    }
+
+    private func growthRow(_ row: FolderGrowth, mount: String?) -> some View {
+        let path = row.current.relativePath
+        let delta = row.growth.map { signedSize(-$0) } ?? "—"
+        let recent = row.current.recentBytes.map { RadixFormatters.size($0) } ?? "—"
+        let date = row.current.date.formatted(date: .abbreviated, time: .shortened)
+        let range = row.reference.map { $0.formatted(date: .abbreviated, time: .shortened) + " → " } ?? ""
+        let values = [delta, recent, range + date, row.hasGap ? "△" : ""].filter { !$0.isEmpty }
+        return changeRow(name: path, detail: values.joined(separator: "  ·  "),
+                         url: mount.map { URL(filePath: $0).appending(path: path) })
     }
 
     // MARK: - Low-space alert
@@ -172,6 +238,27 @@ struct DiskDiagnosisView: View {
                 }
                 .fixedSize()
             }
+            HStack {
+                Text(String(localized: "Internal SSD critical threshold"))
+                Spacer()
+                Stepper(value: Binding(
+                    get: { Double(model.alertSettings.criticalThresholdBytes) / 1_000_000_000 },
+                    set: { model.setCriticalThresholdGB($0) }
+                ), in: 1...max(1, Double(model.alertSettings.internalThresholdBytes) / 1_000_000_000), step: 1) {
+                    Text(String(format: String(localized: "%lld GB"), locale: .current,
+                                model.alertSettings.criticalThresholdBytes / 1_000_000_000))
+                        .monospacedDigit()
+                }
+                .fixedSize()
+            }
+            if let selected = selectedTrend {
+                Toggle(isOn: Binding(
+                    get: { model.alertSettings.mutedDiskIDs?.contains(selected.diskID) == true },
+                    set: { model.setMuted($0, diskID: selected.diskID) }
+                )) {
+                    Text(String(localized: "Mute alerts for the selected disk"))
+                }
+            }
             Toggle(isOn: Binding(
                 get: { model.alertSettings.externalThresholdBytes != nil },
                 set: { model.setExternalThresholdGB($0 ? 25 : nil) }
@@ -196,7 +283,7 @@ struct DiskDiagnosisView: View {
                     .fixedSize()
                 }
             }
-            Text(String(localized: "The alert opens this diagnosis once when a disk crosses below the threshold, and does not repeat while it stays low.", comment: "Explanation of the edge-triggered low-space alert behavior."))
+            Text(String(localized: "Each level alerts once until free space recovers."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -244,7 +331,7 @@ struct DiskDiagnosisView: View {
                 } label: {
                     Label(String(localized: "Start New Scan", comment: "Button starting a fresh scan of the selected disk."), systemImage: "magnifyingglass")
                 }
-                .disabled(selectedTrend == nil)
+                .disabled(!model.mounted.contains(selectedTrend?.diskID ?? ""))
             }
         }
         .padding(12)

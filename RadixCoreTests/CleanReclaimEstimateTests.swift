@@ -157,7 +157,7 @@ struct CleanReclaimEstimateTests {
         #expect(freed < (try allocatedSize(copy)) / 2)
     }
 
-    @Test func unavailableProbeFallsBackToAllocatedSize() throws {
+    @Test func unavailableProbeNeverPromisesAllocatedBytes() throws {
         try #require(try TestFileSystem.supportsCloning())
         let root = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -167,7 +167,10 @@ struct CleanReclaimEstimateTests {
         try clone(source, to: copy)
 
         let index = try index([item], probe: { _ in nil })
-        #expect(index.reclaimableBytes(for: [item]) == (try allocatedSize(copy)))
+        #expect(index.reclaimableBytes(for: [item]) == 0)
+        #expect(index.isPartial(for: [item]))
+        #expect(index.isPartial(for: [root]))
+        #expect(!index.isPartial(for: []))
     }
 
     @Test func walkerSuppliedAttributesAreClassified() {
@@ -189,7 +192,7 @@ struct CleanReclaimEstimateTests {
         tally.addFile(allocatedSize: 100, attributes: nil)
 
         let reclaim = tally.finish()
-        #expect(reclaim.exclusiveBytes == 40 + 100 + 10 + 100)
+        #expect(reclaim.exclusiveBytes == 40 + 100 + 10)
         #expect(reclaim.families == [.clone(device: 1, cloneID: 9): .init(bytes: 100, membersInside: 2, totalMembers: 3)])
     }
 
@@ -232,8 +235,9 @@ struct CleanReclaimEstimateTests {
         expectClose(item.allocatedSize, 2 * (try allocatedSize(file)))
         let model = CleanModel(codeSignCloneRoot: nil)
         model.apply(scan)
-        expectClose(try #require(model.estimatedSize(for: .userCaches)), try allocatedSize(file))
-        expectClose(model.freedSize(for: model.categories.flatMap(\.items)), try allocatedSize(file))
+        expectClose(scan.reclaim.reclaimableBytes(for: [item.url]), try allocatedSize(file))
+        #expect(model.estimatedSize(for: .userCaches) == 0)
+        #expect(model.freedSize(for: model.categories.flatMap(\.items)) == 0)
     }
 
     @Test func clonesOfAnInstalledBrowserFreeNothingUntilItIsGone() throws {
@@ -253,7 +257,7 @@ struct CleanReclaimEstimateTests {
         let processes = [SystemProcessInfo(pid: 9, name: "launchd", executablePath: "/sbin/launchd")]
         func estimate() -> Int64 {
             var reclaims: [URL: ItemReclaim] = [:]
-            let category = CleanScanner.codeSignCloneCategory(root: root, processes: processes, now: Date()) {
+            let category = CleanScanner.codeSignCloneCategory(root: root, processes: processes, now: Date(), verifiedCopy: { _, _ in true }) {
                 reclaims[$0] = $1
             }
             #expect(Set(category.items.map(\.url)) == Set(reclaims.keys))
@@ -275,9 +279,12 @@ struct CleanReclaimEstimateTests {
             CleanItem(url: url(name), name: name, allocatedSize: 1_100, modifiedAt: nil, category: category, codeSignBlock: block)
         }
         let shared = ItemReclaim(exclusiveBytes: 100, families: [key: family])
+        // Independent two-member families; three members claiming a total
+        // of two must instead be treated as inconsistent scan evidence.
+        let browser = ItemReclaim(exclusiveBytes: 100, families: [.clone(device: 1, cloneID: 8): family])
         let index = CleanReclaimIndex([
             url("a"): shared, url("b"): shared,
-            url("free"): shared, url("busy"): shared,
+            url("free"): browser, url("busy"): browser,
             url("vm"): ItemReclaim(exclusiveBytes: 5_000),
         ])
         let model = CleanModel(codeSignCloneRoot: nil)
@@ -289,22 +296,109 @@ struct CleanReclaimEstimateTests {
             CleanCategoryResult(id: .dockerData, items: [item("vm", .dockerData)]),
         ], runningBuildTools: [], reclaim: index))
 
-        #expect(model.selectedFreedSize == 0)
+        #expect(model.shownSize(of: model.selectedItems) == 0)
         model.selectedIDs = [url("a")]
-        #expect(model.selectedFreedSize == 100)
+        #expect(model.shownSize(of: model.selectedItems) == 100)
         model.selectedIDs = [url("a"), url("b")]
-        #expect(model.selectedFreedSize == 1_200)
-        #expect(model.removableClonesFreedSize == 100)
-        #expect(model.estimatedSize(for: .browserCodeSignClones) == 1_200)
+        #expect(model.shownSize(of: model.selectedItems) == 1_200)
+        #expect(model.shownSize(of: model.removableClones) == 100)
+        #expect(model.estimatedSize(for: .browserCodeSignClones) == 100)
         #expect(model.estimatedSize(for: .dockerData) == nil)
         let items = model.categories.flatMap(\.items)
         #expect(model.estimatedSize(for: try #require(items.first { $0.category == .dockerData })) == nil)
         #expect(model.estimatedSize(for: try #require(items.first { $0.url == url("free") })) == 100)
-        #expect(model.freedSize(for: model.categories.flatMap(\.items)) == 1_400)
+        #expect(model.freedSize(for: model.categories.flatMap(\.items)) == 1_300)
         // Docker data is excluded; the busy clone is not cleanable.
         #expect(model.freedSize(for: items.filter { $0.codeSignBlock == nil }) == 1_300)
 
+        // What Clean shows is what deleting frees, never the listed size.
+        let categories = Dictionary(uniqueKeysWithValues: model.categories.map { ($0.id, $0) })
+        #expect(model.shownSize(of: [try #require(items.first { $0.url == url("free") })]) == 100)
+        #expect(model.shownSize(for: try #require(categories[.browserCodeSignClones])) == 100)
+        // Docker data has no estimate, so its listed size stays.
+        #expect(model.shownSize(for: try #require(categories[.dockerData])) == 1_100)
+        // A risk group counts storage shared across its categories once.
+        for risk in CleanRisk.allCases {
+            let riskItems = model.items(for: risk).flatMap(\.items)
+            #expect(model.shownSize(for: risk) == (riskItems.isEmpty ? nil : model.shownSize(of: riskItems)))
+        }
+
         model.removeItems([url("b")])
         #expect(model.estimatedSize(for: .oldDownloads) == 100)
+        #expect(model.shownSize(for: try #require(model.categories.first)) == 100)
+    }
+}
+
+extension CleanReclaimEstimateTests {
+    @Test func aliasesAndNestedSelectionCannotCompleteAnOutsideCloneFamily() {
+        let root = URL(filePath: "/Users/fixture/Cache")
+        let nested = root.appending(path: "files")
+        let alias = URL(filePath: "/System/Volumes/Data/Users/fixture/Cache")
+        let sibling = URL(filePath: "/Users/fixture/Cache-old")
+        let family = ItemReclaim.Family(bytes: 64, membersInside: 1, totalMembers: 2)
+        let clone = SharedStorageKey.clone(device: 7, cloneID: 2)
+        let item = ItemReclaim(exclusiveBytes: 30, families: [clone: family])
+        let index = CleanReclaimIndex([
+            root: item, alias: item, nested: ItemReclaim(exclusiveBytes: 20, families: [clone: family]),
+            sibling: ItemReclaim(exclusiveBytes: 40)
+        ])
+        #expect(index.reclaimableBytes(for: [nested]) == 20)
+        #expect(index.reclaimableBytes(for: [nested, root, alias, sibling]) == 70)
+        #expect(index.reclaimableBytes(for: [alias, root, nested]) == 30)
+    }
+
+    @Test func missingPrivateBlocksAndOutsideClonedHardLinkAreExcluded() {
+        var tally = ReclaimTally()
+        tally.addFile(allocatedSize: 8_192, attributes: FileStorageAttributes(
+            device: 1, inode: 9, linkCount: 1, privateSize: nil, cloneID: 101,
+            cloneReferenceCount: 2, extendedFlags: UInt64(EF_MAY_SHARE_BLOCKS)))
+        for _ in 0..<2 {
+            tally.addFile(allocatedSize: 4_096, attributes: FileStorageAttributes(
+                device: 1, inode: 10, linkCount: 2, privateSize: nil, cloneID: 102,
+                cloneReferenceCount: 2, extendedFlags: FileStorageAttributes.sharesAllBlocks))
+        }
+        #expect(tally.finish().exclusiveBytes == 0)
+        #expect(tally.finish().isPartial)
+    }
+
+    @Test func clonedInodeRequiresBothLinksAndTheOtherClone() {
+        let urls = ["original", "link", "copy"].map { URL(filePath: "/fixture/" + $0) }
+        var indexItems: [URL: ItemReclaim] = [:]
+        for (offset, url) in urls.enumerated() {
+            var tally = ReclaimTally()
+            tally.addFile(allocatedSize: 4_096, attributes: FileStorageAttributes(
+                device: 1, inode: offset == 2 ? 11 : 10, linkCount: offset == 2 ? 1 : 2,
+                privateSize: nil, cloneID: 102, cloneReferenceCount: 2,
+                extendedFlags: FileStorageAttributes.sharesAllBlocks))
+            indexItems[url] = tally.finish()
+        }
+        let index = CleanReclaimIndex(indexItems)
+        #expect(index.reclaimableBytes(for: urls.prefix(2)) == 0)
+        #expect(index.reclaimableBytes(for: urls.dropFirst()) == 0)
+        #expect(index.reclaimableBytes(for: urls) == 4_096)
+        #expect(!index.isPartial(for: urls))
+    }
+
+    @Test func inconsistentCloneCountsDoNotPromiseSharedSpace() {
+        let clone = SharedStorageKey.clone(device: 1, cloneID: 88)
+        let item = ItemReclaim(exclusiveBytes: 128, families: [
+            clone: .init(bytes: 32_768, membersInside: 1, totalMembers: 2)
+        ])
+        let urls = ["one", "two", "three"].map { URL(filePath: "/fixture/" + $0) }
+        let index = CleanReclaimIndex(Dictionary(uniqueKeysWithValues: urls.map { ($0, item) }))
+        #expect(index.reclaimableBytes(for: urls) == 384)
+        #expect(index.isPartial(for: urls))
+    }
+
+    @Test func sparseFileDoesNotPromiseLogicalLength() throws {
+        let root = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = try writeFile(root.appending(path: "sparse"), bytes: 16)
+        let writer = try FileHandle(forWritingTo: file)
+        try writer.truncate(atOffset: 64 * 1_024 * 1_024)
+        try writer.close()
+        let allocated = try allocatedSize(file)
+        try #require(allocated < 64 * 1_024 * 1_024)
+        #expect(try index([root]).reclaimableBytes(for: [root]) <= allocated)
     }
 }

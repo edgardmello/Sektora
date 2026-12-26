@@ -11,13 +11,23 @@ nonisolated struct CleanDiskSummary: Hashable, Sendable, Identifiable {
     /// Estimated space cleaning the disk's cleanable items frees.
     let freedBytes: Int64
 
+    /// Only explicitly confirmed operations bypassing Trash can change capacity immediately.
+    var immediateBytes: Int64 = 0
+    var pendingBytes: Int64 = 0
+    var isPartial = false
     var id: String { diskID }
-    var freeAfterBytes: Int64 { freeBytes + freedBytes }
+    var freeAfterBytes: Int64 { ScanIntegerMath.saturatingAdd(freeBytes, freedBytes) }
 
     /// The reading whose mount path is the longest whole-component prefix of `path`.
     static func disk(forPath path: String, in readings: [VolumeSpaceReading]) -> VolumeSpaceReading? {
-        readings
+        guard path.hasPrefix("/"), !path.split(separator: "/").contains("..") else { return nil }
+        let data = "/System/Volumes/Data"
+        let path = path.hasPrefix(data + "/Volumes/") ? String(path.dropFirst(data.count)) : path
+        let isMount = path.hasPrefix("/Volumes/")
+        return readings.lazy
             .filter { reading in
+                // An absent external disk does not become a folder on the SSD.
+                if isMount && !reading.mountPath.hasPrefix("/Volumes/") { return false }
                 let mount = reading.mountPath.hasSuffix("/") ? reading.mountPath : reading.mountPath + "/"
                 return path == reading.mountPath || path.hasPrefix(mount)
             }
@@ -40,9 +50,11 @@ nonisolated struct CleanDiskSummary: Hashable, Sendable, Identifiable {
         }
         return itemsByDisk.compactMap { diskID, items -> CleanDiskSummary? in
             guard let diskID, let disk = disks[diskID] else { return nil }
+            let items = CleanReclaimIndex.nonOverlapping(items, url: \.url)
             return CleanDiskSummary(
                 diskID: diskID, name: disk.displayName, freeBytes: disk.freeBytes, isInternal: disk.isInternal,
-                listedBytes: items.reduce(0) { $0 + $1.allocatedSize }, freedBytes: freedSize(items)
+                listedBytes: items.reduce(0) { ScanIntegerMath.saturatingAdd($0, $1.allocatedSize) },
+                freedBytes: freedSize(items)
             )
         }
         .sorted { lhs, rhs in

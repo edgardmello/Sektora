@@ -5,7 +5,7 @@ import Testing
 
 struct AIToolCatalogTests {
     @Test
-    func claudeCleanupAllowsOnlyKnownCachesAndOfflineVMs() throws {
+    func claudeCleanupAllowsOnlyIdleKnownCaches() throws {
         let claude = try #require(AIToolCatalog.tool(id: "claude"))
         let root = "Library/Application Support/Claude"
         let caches = [
@@ -13,6 +13,7 @@ struct AIToolCatalogTests {
             "DawnWebGPUCache", "DawnGraphiteCache", "Shared Dictionary"
         ]
         let vms = ["vm_bundles", "claude-code-vm"]
+        #expect(vms.allSatisfy { vm in claude.locations.contains { $0.path.hasSuffix("/" + vm) && $0.category == .appData } })
         let locations = claude.locations.map {
             AIUsageLocation(
                 toolID: claude.id, url: AIToolCatalog.resolveURL(for: $0, home: URL(filePath: "/Users/test")),
@@ -22,7 +23,7 @@ struct AIToolCatalogTests {
         // An exact allowlist keeps the root, browser state and extensions protected.
         for running in [true, false] {
             let allowed = locations.filter { AIUsageCleanup.canTrash($0, toolRunning: running) }
-            let expected = running ? caches : caches + vms
+            let expected = running ? [] : caches
             #expect(allowed.map { $0.url.path }.sorted() == expected.map { "/Users/test/\(root)/\($0)" }.sorted())
         }
     }
@@ -31,10 +32,10 @@ struct AIToolCatalogTests {
     func claudeStartedAfterScanBlocksBothVMsAtMoveTime() throws {
         let claude = try #require(AIToolCatalog.tool(id: "claude"))
         let processes = [SystemProcessInfo(pid: 42, name: "Claude", executablePath: "/Applications/Claude.app/Contents/MacOS/Claude")]
-        for entry in claude.locations where entry.category == .models {
+        for entry in claude.locations where entry.path.hasSuffix("vm_bundles") || entry.path.hasSuffix("claude-code-vm") {
             let vm = AIUsageLocation(toolID: claude.id, url: URL(filePath: entry.path),
                                      category: .models, allocatedSize: 1, fileCount: 1)
-            #expect(AIUsageCleanup.canTrash(vm, toolRunning: false))
+            #expect(!AIUsageCleanup.canTrash(vm, toolRunning: false))
             #expect(!AIUsageCleanup.canMoveNow(vm) { processes })
             #expect(!AIUsageCleanup.canMoveNow(vm) { [] })
         }

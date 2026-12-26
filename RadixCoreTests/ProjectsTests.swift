@@ -289,3 +289,75 @@ struct ProjectsTests {
         try Data(repeating: 0x41, count: bytes).write(to: url)
     }
 }
+
+extension ProjectsTests {
+    @Test func orcaSuggestionsAndInspectionPreserveExistingRoots() async throws {
+        let home = try tempDir()
+        defer { try? fm.removeItem(at: home) }
+        let orca = home.appendingPathComponent("orca")
+        #expect(!CleanDevRoots.suggestedRoots(home: home).contains { $0.path == orca.path })
+        let direct = orca.appendingPathComponent("video-review")
+        try writeFile(direct.appendingPathComponent("media/reference.mov"), bytes: 4096)
+        let repo = orca.appendingPathComponent("projects/example")
+        try writeFile(repo.appendingPathComponent(".git/HEAD"), bytes: 40)
+        let workspace = orca.appendingPathComponent("workspaces/example/branch-a")
+        try writeFile(workspace.appendingPathComponent("original.txt"), bytes: 4000)
+        try writeFile(orca.appendingPathComponent("App.app/Contents/Fake/.git/HEAD"), bytes: 40)
+        #expect(CleanDevRoots.suggestedRoots(home: home).contains { $0.path == orca.path })
+        let result = try await GitRepositoryScanner.discover(roots: [orca, direct, repo])
+        #expect(result.facts.count == 3)
+        #expect(result.facts.allSatisfy { $0.toolOwner == .orca })
+        #expect(result.facts.first { canon($0.path) == canon(direct) }?.size?.data ?? 0 > 0)
+        #expect(result.facts.first { canon($0.path) == canon(workspace) }?.status == nil)
+    }
+}
+
+extension ProjectsTests {
+    @Test @MainActor func explicitOrcaOptInPreservesSettingsWrittenAfterModelCreation() async throws {
+        let home = try tempDir()
+        defer { try? fm.removeItem(at: home) }
+        let suite = "projects-test-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CleanDevRootsStore(defaults: defaults)
+        let model = ProjectsModel(devRootsStore: store, primaryStore: ProjectsPrimaryStore(defaults: defaults))
+        let orca = home.appendingPathComponent("orca")
+        try fm.createDirectory(at: orca, withIntermediateDirectories: true)
+        await model.syncRoots(home: home)
+        #expect(store.load().isEmpty)
+        let other = home.appendingPathComponent("Developer")
+        store.save([other])
+        model.addRoot(try #require(model.suggestedOrca))
+        model.addRoot(orca)
+        #expect(store.load().map(\.path) == [other.standardizedFileURL.path, orca.standardizedFileURL.path])
+    }
+
+    @Test func sharedGitDirectoryGroupsLocalWorktreesWithoutCountingNestedBytesTwice() async throws {
+        let home = try tempDir()
+        defer { try? fm.removeItem(at: home) }
+        let primary = home.appendingPathComponent("orca/projects/repo")
+        let workspace = home.appendingPathComponent("orca/workspaces/repo/topic")
+        let meta = primary.appendingPathComponent(".git/worktrees/topic")
+        let nested = workspace.appendingPathComponent("embedded")
+        try fm.createDirectory(at: meta, withIntermediateDirectories: true)
+        try fm.createDirectory(at: nested.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        try Data("gitdir: \(meta.path)\n".utf8).write(to: workspace.appendingPathComponent(".git"))
+        try Data((workspace.appendingPathComponent(".git").path + "\n").utf8).write(to: meta.appendingPathComponent("gitdir"))
+        try Data("../..\n".utf8).write(to: meta.appendingPathComponent("commondir"))
+        try Data("ref: refs/heads/topic\n".utf8).write(to: meta.appendingPathComponent("HEAD"))
+        try writeFile(nested.appendingPathComponent("archive.bin"), bytes: 100_000)
+        try writeFile(workspace.appendingPathComponent("test"), bytes: 8192)
+        let process = SystemProcessInfo(pid: 1234, name: "fixture", executablePath: workspace.path + "/test")
+        let result = try await GitRepositoryScanner.discover(roots: [home], processes: [process])
+        let copy = try #require(result.facts.first { $0.kind == .worktree })
+        #expect(copy.worktreeLinkExists)
+        #expect(copy.observedActivity)
+        #expect(copy.volumeName != nil)
+        #expect(copy.size?.lastModified != nil)
+        #expect(copy.branch == "topic")
+        #expect((copy.size?.totalAllocated ?? 0) < 100_000)
+        #expect(ProjectGrouping.families(from: result.facts).map { $0.copies.count } == [2, 1])
+        #expect(GitRepositoryReader.parseStatus("?? name\n!! fake\0 M changed\0") == GitStatusCounts(modified: 1, untracked: 1))
+        #expect(GitRepositoryReader.parseStatus(" M partial") == nil)
+    }
+}

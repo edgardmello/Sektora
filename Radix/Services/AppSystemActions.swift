@@ -52,6 +52,7 @@ struct AppSystemActions {
     var isExistingDirectory: (URL) -> Bool
     var preferredSmartTargetIDs: () -> [String]
     var mountedVolumeEvents: () -> AnyPublisher<Void, Never>
+    var captureManualPreview: (@Sendable (URL) -> CleanupPreview?)? = nil
 
     static let live = AppSystemActions(
         open: { try SystemIntegration.open($0) },
@@ -61,9 +62,14 @@ struct AppSystemActions {
         copyPath: { try SystemIntegration.copyPath($0) },
         copyPaths: { try SystemIntegration.copyPaths($0) },
         moveToTrash: { node in
-            try await Task.detached(priority: .userInitiated) {
+            let task = Task.detached(priority: .userInitiated) {
                 try SystemIntegration.moveToTrash(node)
-            }.value
+            }
+            return try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
         },
         deletePermanently: PermanentDeletion.remove,
         validateQuickLookSelection: { nodes, source in
@@ -128,6 +134,10 @@ struct AppSystemActions {
                 .merge(with: workspaceNotifications.publisher(for: NSWorkspace.didRenameVolumeNotification))
                 .map { _ in () }
                 .eraseToAnyPublisher()
+        },
+        captureManualPreview: { url in
+            guard !BuildArtifactScanner.hasRepositoryAncestor(url) else { return nil }
+            return CleanupPreview.manual(url)
         }
     )
 

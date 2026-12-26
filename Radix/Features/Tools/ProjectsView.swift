@@ -8,6 +8,8 @@ import SwiftUI
 /// "preserve and remove" flow is a later, explicitly confirmed evolution.
 struct ProjectsView: View {
     @ObservedObject var model: ProjectsModel
+    @ObservedObject var clean: CleanModel
+    let reviewArtifacts: (URL) -> Void
     let revealInFinder: (URL) -> Void
     let scanFolder: (URL) -> Void
     let close: () -> Void
@@ -24,6 +26,7 @@ struct ProjectsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(WorkspaceTool.projects.title)
+        .task { await model.syncRoots() }
     }
 
     // MARK: Header
@@ -44,16 +47,18 @@ struct ProjectsView: View {
             if model.isScanning {
                 Button {
                     model.cancel()
+                    clean.cancelScan()
                 } label: {
                     Label(String(localized: "Stop", comment: "Button to cancel the projects discovery scan."), systemImage: "stop")
                 }
             } else {
                 Button {
                     model.refresh()
+                    clean.refreshProjectInventory()
                 } label: {
                     Label(String(localized: "Scan projects", comment: "Button to discover Git projects in the chosen roots."), systemImage: "arrow.clockwise")
                 }
-                .disabled(model.roots.isEmpty)
+                .disabled(model.roots.isEmpty || clean.isCleaning || clean.isScanning)
             }
             Button(action: close) {
                 Image(systemName: "xmark")
@@ -90,8 +95,17 @@ struct ProjectsView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
+                if let orca = model.suggestedOrca, !model.roots.contains(where: { $0.path == orca.path }) {
+                    Button {
+                        model.addRoot(orca)
+                    } label: {
+                        Label(String(localized: "Add ~/orca"), systemImage: "plus")
+                            .font(.caption)
+                    }
+                    .help(orca.path)
+                }
                 Button {
-                    model.suggestRoots()
+                    Task { await model.suggestRoots() }
                 } label: {
                     Text(String(localized: "Suggest", comment: "Button to add common development folders as search roots."))
                         .font(.caption)
@@ -102,6 +116,7 @@ struct ProjectsView: View {
                     Label(String(localized: "Add folder…", comment: "Button to add a search root for project discovery."), systemImage: "plus")
                         .font(.caption)
                 }
+                .disabled(model.fixtureHome != nil)
             }
             if model.roots.isEmpty {
                 Text(String(localized: "No roots yet. Add a folder or use Suggest. External disks under /Volumes are supported.", comment: "Hint shown when no project search roots are configured."))
@@ -159,6 +174,7 @@ struct ProjectsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.families.isEmpty && model.buildBackups.isEmpty {
             VStack(spacing: 8) {
+                coverageBanner
                 Image(systemName: "folder.badge.questionmark")
                     .font(.largeTitle)
                     .foregroundStyle(.secondary)
@@ -170,11 +186,14 @@ struct ProjectsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            let byProject = Dictionary(grouping: clean.categories.filter { $0.id.isBuildCategory }.flatMap(\.items)) {
+                $0.projectRoot.map(CleanupSafety.canonical) ?? ""
+            }
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: 12) {
                     coverageBanner
                     ForEach(model.families) { family in
-                        familyCard(family)
+                        familyCard(family, byProject: byProject)
                     }
                     buildBackupsSection
                     Text(String(localized: "Inspection only — no project is moved, repaired or deleted. Occupied size is not the same as recoverable space: APFS clones and snapshots can share blocks.", comment: "Footer disclaimer for the projects tool."))
@@ -206,7 +225,7 @@ struct ProjectsView: View {
 
     // MARK: Family card
 
-    private func familyCard(_ family: ProjectFamily) -> some View {
+    private func familyCard(_ family: ProjectFamily, byProject: [String: [CleanItem]]) -> some View {
         let isExpanded = expanded.contains(family.id)
         return VStack(alignment: .leading, spacing: 8) {
             Button {
@@ -238,7 +257,7 @@ struct ProjectsView: View {
 
             if isExpanded {
                 ForEach(family.copies) { copy in
-                    copyRow(copy, family: family)
+                    copyRow(copy, family: family, artifacts: byProject[CleanupSafety.canonical(copy.path)] ?? [])
                 }
                 candidatesSection(family)
             }
@@ -248,12 +267,15 @@ struct ProjectsView: View {
         .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private func copyRow(_ copy: GitRepositoryFacts, family: ProjectFamily) -> some View {
+    private func copyRow(_ copy: GitRepositoryFacts, family: ProjectFamily, artifacts: [CleanItem]) -> some View {
         let isPrimary = family.primaryPath == copy.path
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 kindBadge(copy)
-                if isPrimary {
+                if copy.toolOwner == .orca && copy.kind != .clone {
+                    Text(verbatim: copy.toolOwner.label).font(.caption2).foregroundStyle(.secondary)
+                }
+                if isPrimary && copy.kind == .clone {
                     Text(String(localized: "Primary", comment: "Badge marking the primary location of a project family."))
                         .font(.caption2.weight(.bold))
                         .padding(.horizontal, 6).padding(.vertical, 1)
@@ -271,6 +293,7 @@ struct ProjectsView: View {
                         .font(.caption)
                 }
                 .buttonStyle(.borderless)
+                .disabled(copy.kind != .clone)
                 Button {
                     revealInFinder(copy.path)
                 } label: {
@@ -286,6 +309,19 @@ struct ProjectsView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             HStack(spacing: 10) {
+                Label(copy.volumeName ?? String(localized: "Unknown"), systemImage: "externaldrive")
+                if let modified = copy.size?.lastModified {
+                    Text(String(localized: "Modified \(RadixFormatters.date(modified))"))
+                }
+                Text(copy.observedActivity ? String(localized: "Activity observed") : String(localized: "Activity unknown"))
+                    .foregroundStyle(copy.observedActivity ? .orange : .secondary)
+            }
+            .font(.caption)
+            if copy.kind == .worktree, let main = copy.commonDir {
+                Label(main.deletingLastPathComponent().path, systemImage: "point.3.connected.trianglepath.dotted")
+                    .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            HStack(spacing: 10) {
                 if let branch = copy.branch {
                     Text(verbatim: branch).font(.caption.monospaced())
                 } else if copy.isDetached {
@@ -300,12 +336,16 @@ struct ProjectsView: View {
                     )
                     .font(.caption)
                     .foregroundStyle(status.hasLocalWork ? .orange : .secondary)
+                } else if copy.kind == .workingFolder {
+                    Text(String(localized: "No Git metadata. Original files are protected."))
+                        .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text(String(localized: "status not read", comment: "Label when Git status was not obtained for a copy.")).font(.caption).foregroundStyle(.tertiary)
                 }
             }
             if let size = copy.size {
                 HStack(spacing: 10) {
+                    sizePart(String(localized: "Allocated"), size.totalAllocated)
                     sizePart(String(localized: "sources", comment: "Size bucket label for project source files."), size.sources)
                     sizePart(String(localized: "builds", comment: "Size bucket label for regenerable build output."), size.builds)
                     sizePart(String(localized: "deps", comment: "Size bucket label for regenerable dependencies."), size.dependencies)
@@ -315,6 +355,20 @@ struct ProjectsView: View {
                     }
                 }
                 .font(.caption.monospacedDigit())
+            }
+            if !artifacts.isEmpty, clean.scannedAt != nil, !clean.isScanning {
+                HStack(spacing: 10) {
+                    if artifacts.contains(where: \.canTrash) {
+                        let recovery = clean.recovery(for: artifacts)
+                        sizePart(recovery.isPartial ? String(localized: "Partial estimate") : String(localized: "Estimated recovery"),
+                                 recovery.bytes)
+                    } else {
+                        verdictBadge(.protected)
+                    }
+                    Button(String(localized: "Review artifacts in Clean")) { reviewArtifacts(copy.path) }
+                        .disabled(clean.isCleaning || model.isScanning)
+                }
+                .font(.caption)
             }
             if copy.isBrokenWorktree {
                 label(copy.accessError ?? String(localized: "Broken worktree reference.", comment: "Fallback label for a broken worktree."), systemImage: "exclamationmark.triangle.fill", color: .red)
@@ -349,6 +403,9 @@ struct ProjectsView: View {
         case .submodule:
             text = String(localized: "submodule", comment: "Badge for a Git submodule.")
             color = .teal
+        case .workingFolder:
+            text = String(localized: "Working folder")
+            color = .secondary
         case .unknown:
             text = String(localized: "unknown", comment: "Badge for an unrecognized Git entry.")
             color = .orange

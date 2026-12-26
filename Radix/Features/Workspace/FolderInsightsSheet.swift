@@ -9,7 +9,6 @@ struct FolderInsightsSheet: View {
     let onStart: () -> Void
     let onCancel: () -> Void
     let onTrash: (FolderInsightsSummary.Entry) -> Void
-    let onTrashSafe: ([FolderInsightsSummary.Entry]) -> Void
     let isReadOnly: Bool
 
     @State private var question = ""
@@ -109,16 +108,6 @@ struct FolderInsightsSheet: View {
                             }
                         }
                     }
-                    let safeEntries = result.cards.filter { $0.entry.risk == .safe }.map(\.entry)
-                    if !safeEntries.isEmpty && !isReadOnly {
-                        Button {
-                            onTrashSafe(safeEntries)
-                        } label: {
-                            Label("Move Safe Items to Trash", systemImage: "trash")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.green)
-                    }
                     followUpSection
                 }
                 .padding(16)
@@ -171,7 +160,7 @@ struct FolderInsightsSheet: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isReadOnly)
+            .disabled(isReadOnly || CleanupSafety.blocksManual(URL(filePath: card.entry.id)))
             .help(Text("Move to Trash"))
             .accessibilityLabel(Text("Move to Trash"))
         }

@@ -174,7 +174,6 @@ struct ContentView: View {
                         onStart: { appModel.folderInsights.explain(nodeID: request.nodeID, in: snapshot.treeStore) },
                         onCancel: { appModel.dismissFolderInsights() },
                         onTrash: { entry in appModel.trashFolderInsightItem(folderNodeID: request.nodeID, entry: entry) },
-                        onTrashSafe: { entries in appModel.trashFolderInsightItems(folderNodeID: request.nodeID, entries: entries) },
                         isReadOnly: appModel.isReadOnlyMode
                     )
                 }
@@ -748,7 +747,7 @@ private extension ContentView {
                     appModel.startScan(ScanTarget(url: url))
                 },
                 trash: { urls in
-                    await appModel.trashFiles(urls)
+                    await appModel.trashFiles(urls.map(ToolTrashRequest.clean))
                 },
                 openSystemMonitor: { appModel.selectTool(.systemMonitor) },
                 openFullDiskAccessSettings: { appModel.prepareAndOpenFullDiskAccessSettings() },
@@ -757,6 +756,7 @@ private extension ContentView {
         case .aiUsage:
             AIUsageView(
                 model: appModel.aiUsage,
+                isReadOnly: appModel.isReadOnlyMode,
                 revealInFinder: { url in
                     appModel.revealTargetInFinder(ScanTarget(url: url))
                 },
@@ -764,10 +764,7 @@ private extension ContentView {
                     appModel.startScan(ScanTarget(url: url))
                 },
                 trash: { locations in
-                    let byURL = Dictionary(grouping: locations, by: \.url)
-                    return await appModel.trashFiles(Array(byURL.keys)) { url in
-                        byURL[url]?.allSatisfy { AIUsageCleanup.canMoveNow($0) } == true
-                    }
+                    await appModel.trashFiles(locations.map(ToolTrashRequest.ai))
                 },
                 close: { appModel.selectTool(nil) }
             )
@@ -793,6 +790,7 @@ private extension ContentView {
         case .largeFiles:
             LargeFilesView(
                 model: appModel.largeFiles,
+                isReadOnly: appModel.isReadOnlyMode,
                 revealInFinder: { url in
                     appModel.revealTargetInFinder(ScanTarget(url: url))
                 },
@@ -800,13 +798,18 @@ private extension ContentView {
                     appModel.startScan(ScanTarget(url: url))
                 },
                 trash: { urls in
-                    await appModel.trashFiles(urls)
+                    await appModel.trashFiles(urls.map(ToolTrashRequest.large))
                 },
                 close: { appModel.selectTool(nil) }
             )
         case .projects:
             ProjectsView(
                 model: appModel.projects,
+                clean: appModel.clean,
+                reviewArtifacts: { url in
+                    appModel.clean.reviewProject(url)
+                    appModel.selectTool(.clean)
+                },
                 revealInFinder: { url in
                     appModel.revealTargetInFinder(ScanTarget(url: url))
                 },

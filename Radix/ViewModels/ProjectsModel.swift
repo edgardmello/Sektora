@@ -39,12 +39,16 @@ final class ProjectsModel: ObservableObject {
     @Published private(set) var scannedAt: Date?
     @Published var selectedFamilyID: String?
     @Published private(set) var roots: [URL] = []
+    @Published private(set) var suggestedOrca: URL?
 
     let devRootsStore: CleanDevRootsStore
     let primaryStore: ProjectsPrimaryStore
+    let fixtureHome: URL?
     private var scanTask: Task<Void, Never>?
 
-    init(devRootsStore: CleanDevRootsStore = CleanDevRootsStore(), primaryStore: ProjectsPrimaryStore = ProjectsPrimaryStore()) {
+    init(devRootsStore: CleanDevRootsStore = CleanDevRootsStore(), primaryStore: ProjectsPrimaryStore = ProjectsPrimaryStore(),
+         fixtureHome: URL? = nil) {
+        self.fixtureHome = fixtureHome
         self.devRootsStore = devRootsStore
         self.primaryStore = primaryStore
         self.roots = devRootsStore.load()
@@ -68,12 +72,16 @@ final class ProjectsModel: ObservableObject {
         isScanning = true
         examinedDirectories = 0
         let roots = devRootsStore.load()
+        self.roots = roots
         let marks = primaryStore.load()
-        let runner = GitRepositoryScanner.gitStatusRunner()
+        let fixture = fixtureHome != nil
+        let runner = fixture ? nil : GitRepositoryScanner.gitStatusRunner()
         scanTask = Task { [weak self] in
-            let result = try? await GitRepositoryScanner.discover(roots: roots, statusRunner: runner) { count in
+            let processes = await Task.detached(priority: .utility) { fixture ? [] : SystemProcessList.allProcesses() }.value
+            let result = try? await GitRepositoryScanner.discover(roots: roots, processes: processes, statusRunner: runner) { count in
                 Task { @MainActor in
-                    self?.examinedDirectories = count
+                    guard let self, self.isScanning else { return }
+                    self.examinedDirectories = count
                 }
             }
             guard let self, !Task.isCancelled else { return }
@@ -105,29 +113,36 @@ final class ProjectsModel: ObservableObject {
 
     // MARK: - Roots (reuses the Clean developer-roots mechanism)
 
+    func syncRoots(home: URL = FileManager.default.homeDirectoryForCurrentUser) async {
+        roots = devRootsStore.load()
+        let home = fixtureHome ?? home
+        suggestedOrca = await Task.detached(priority: .utility) { CleanDevRoots.orcaRoot(home: home) }.value
+    }
+
     func addRoot(_ url: URL) {
-        var current = roots.map { $0.path }
+        if let fixtureHome, !url.resolvingSymlinksInPath().path.hasPrefix(fixtureHome.path + "/") { return }
+        var current = devRootsStore.load().map { $0.path }
         current.append(url.path)
         roots = CleanDevRoots.normalized(current)
         devRootsStore.save(roots)
     }
 
     func removeRoot(_ url: URL) {
-        roots = CleanDevRoots.normalized(roots.filter { $0.path != url.path }.map { $0.path })
+        roots = CleanDevRoots.normalized(devRootsStore.load().filter { $0.path != url.path }.map { $0.path })
         devRootsStore.save(roots)
     }
 
     /// Adds the common development folders that actually exist on this Mac.
-    func suggestRoots() {
-        let fm = FileManager.default
-        var current = roots.map { $0.path }
-        for url in CleanDevRoots.suggestedRoots() {
-            var isDir: ObjCBool = false
-            if fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-                current.append(url.path)
+    func suggestRoots() async {
+        let home = fixtureHome ?? FileManager.default.homeDirectoryForCurrentUser
+        let suggestions = await Task.detached(priority: .utility) {
+            CleanDevRoots.suggestedRoots(home: home).filter { url in
+                guard url.lastPathComponent != "orca",
+                      let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
+                return values.isDirectory == true && values.isSymbolicLink == false
             }
-        }
-        roots = CleanDevRoots.normalized(current)
+        }.value
+        roots = CleanDevRoots.normalized((devRootsStore.load() + suggestions).map(\.path))
         devRootsStore.save(roots)
     }
 

@@ -5,6 +5,12 @@ import Foundation
 /// only Trash candidates participate in multi-selection.
 @MainActor
 final class CleanModel: ObservableObject {
+    @Published private(set) var reviewingProject: URL?
+    private var scannedRoots: [URL] = []
+    private(set) var projectsOnly = false
+    #if DEBUG
+    var useFixtureScan = false
+    #endif
     @Published private(set) var categories: [CleanCategoryResult] = []
     @Published private(set) var isScanning = false
     @Published private(set) var scannedAt: Date?
@@ -23,6 +29,7 @@ final class CleanModel: ObservableObject {
     @Published private(set) var unreadableCategories: Set<CleanCategoryID> = []
     private var reclaim = CleanReclaimIndex.empty
     private var categoryEstimates: [CleanCategoryID: Int64] = [:]
+    private var riskSizes: [CleanRisk: Int64] = [:]
     /// Free space now and after cleaning, per disk holding cleanable items. Empty
     /// until a complete scan provides estimates.
     @Published private(set) var diskSummaries: [CleanDiskSummary] = []
@@ -31,13 +38,10 @@ final class CleanModel: ObservableObject {
 
     @Published private(set) var runningCommand: CacheCleanup?
     @Published private(set) var cleanupResult: CacheCleanupExecutor.Result?
-    @Published private(set) var availableCommands: Set<CacheCleanup> = []
     @Published private(set) var isDeletingClones = false
     @Published private(set) var cloneReport: CodeSignClonePruneReport?
     @Published private(set) var isDeletingPermanently = false
     @Published private(set) var deletionReport: PermanentDeletionReport?
-    /// Items the last "Move to Trash" could not move.
-    @Published private(set) var failedTrashCount = 0
     /// A cleanup or deletion is changing files, so no other may start.
     var isCleaning: Bool { runningCommand != nil || isDeletingClones || isDeletingPermanently }
     /// Opt-in weekly unattended removal of unused browser clones.
@@ -51,15 +55,21 @@ final class CleanModel: ObservableObject {
     private let activityLog: CleanupActivityLog
     private let defaults: UserDefaults
     private let scan: Scan
-    private let volumeReadings: () -> [VolumeSpaceReading]
+    var onCleanup: ((URL) -> Void)?
+    private var readings: [VolumeSpaceReading] = []
+    private var swap: Int64?
+    private var recentlyTrashed: [URL] = []
+    private var archiveReview: [URL] = []
+    private let volumeReadings: @Sendable () -> [VolumeSpaceReading]
     private let alertSettings: () -> LowSpaceAlertSettings
-    private let swapUsedBytes: () -> Int64?
+    private let swapUsedBytes: @Sendable () -> Int64?
     let devRootsStore: CleanDevRootsStore
     private var cleanupTask: Task<CacheCleanupExecutor.Result, Never>?
     private var scanTask: Task<Void, Never>?
     /// Identifies the current scan, so partials from a replaced scan are dropped.
     private var scanGeneration = 0
     private var scheduleTask: Task<Void, Never>?
+    private var liveReadOnly: @MainActor @Sendable () -> Bool = { false }
 
     private static let autoDeleteKey = "clean.autoDeleteCodeSignClones"
     private static let lastAutoDeleteKey = "clean.lastAutoDeleteCodeSignClones"
@@ -85,9 +95,9 @@ final class CleanModel: ObservableObject {
                 progress: progress, onCategory: onCategory
             )
         },
-        volumeReadings: @escaping () -> [VolumeSpaceReading] = { VolumeSpaceSampler.readings() },
+        volumeReadings: @escaping @Sendable () -> [VolumeSpaceReading] = { VolumeSpaceSampler.readings() },
         alertSettings: @escaping () -> LowSpaceAlertSettings = { .defaults },
-        swapUsedBytes: @escaping () -> Int64? = { SwapUsage.usedBytes() }
+        swapUsedBytes: @escaping @Sendable () -> Int64? = { SwapUsage.usedBytes() }
     ) {
         self.executor = executor
         self.devRootsStore = devRootsStore
@@ -109,21 +119,26 @@ final class CleanModel: ObservableObject {
         scheduleTask?.cancel()
     }
 
-    private func isCleanable(_ item: CleanItem) -> Bool {
-        let available = item.cleanupCommand.map(availableCommands.contains) ?? false
-        let removableClone = item.deletesPermanently && item.codeSignBlock == nil
-        return item.canTrash || removableClone || (item.category != .dockerData && available)
-    }
-
-    /// The one rule for which items get a freed-space estimate: Docker data and snapshots have none.
-    private static func hasEstimate(_ category: CleanCategoryID) -> Bool {
-        category != .dockerData && category != .localSnapshots
-    }
-
-    /// Estimated space deleting `items` frees, counting storage they share with
-    /// anything else as kept. Items without an estimate count as 0.
     func freedSize(for items: some Sequence<CleanItem>) -> Int64 {
-        reclaim.reclaimableBytes(for: items.lazy.filter { Self.hasEstimate($0.category) }.map(\.url))
+        reclaim.recovery(items).bytes
+    }
+
+    func completeCacheEstimate(_ item: CleanItem) -> Int64? {
+        guard item.isCleanable else { return nil }
+        let result = reclaim.estimate(for: [item.url])
+        return result.isPartial ? nil : result.bytes
+    }
+
+    func recovery(for items: [CleanItem]) -> (bytes: Int64, isPartial: Bool) { reclaim.recovery(items) }
+
+    func partial(_ items: [CleanItem]) -> Bool { reclaim.recovery(items).isPartial }
+
+    func archiveCandidates(for diskID: String) -> [URL] {
+        Array(archiveReview.lazy.filter { self.disk(for: $0) == diskID }.prefix(3))
+    }
+
+    private func disk(for url: URL) -> String? {
+        CleanDiskSummary.disk(forPath: url.path, in: readings).map(DiskSpaceGrouping.diskID(for:))
     }
 
     /// Estimates need every item's measurement, so the categories a first scan shows
@@ -132,81 +147,119 @@ final class CleanModel: ObservableObject {
 
     /// Estimated space freed by the whole category, or nil when it has no estimate.
     func estimatedSize(for category: CleanCategoryID) -> Int64? {
-        hasEstimates && Self.hasEstimate(category) ? categoryEstimates[category] ?? 0 : nil
+        hasEstimates && category.hasEstimate ? categoryEstimates[category] ?? 0 : nil
     }
 
     /// Estimated space freed by `item` alone, or nil when it has no estimate.
     func estimatedSize(for item: CleanItem) -> Int64? {
-        hasEstimates && Self.hasEstimate(item.category) ? freedSize(for: [item]) : nil
+        hasEstimates && item.category.hasEstimate ? freedSize(for: [item]) : nil
     }
 
-    /// Also re-reads free space, so call it whenever the listed items or the disks change.
-    private func updateEstimates() {
-        let cleanable = categories.flatMap(\.items).filter(isCleanable)
-        categoryEstimates = Dictionary(categories.map { ($0.id, freedSize(for: $0.items)) }) { first, _ in first }
-        guard hasEstimates else {
-            diskSummaries = []
-            lowSpaceAlerts = []
-            return
+    /// The one size Clean shows for `items`: what deleting them frees, or the listed size
+    /// for those without an estimate. Listed sizes of clones count shared storage once per
+    /// copy, so they are never shown instead: nil until the items have been measured.
+    func shownSize(of items: [CleanItem]) -> Int64? {
+        guard hasEstimates || !items.contains(where: { $0.category.hasEstimate }) else { return nil }
+        return reclaim.shownSize(items)
+    }
+
+    /// `shownSize(of:)` for a whole category, from the cached estimate.
+    func shownSize(for category: CleanCategoryResult) -> Int64? {
+        category.id.hasEstimate ? estimatedSize(for: category.id) : category.totalSize
+    }
+
+    /// `shownSize(of:)` for every item of a risk group; nil when it has none.
+    func shownSize(for risk: CleanRisk) -> Int64? {
+        riskSizes[risk]
+    }
+
+    private func updateEstimates(_ prepared: CleanScanEstimates? = nil) {
+        let totals = prepared ?? CleanScanEstimates(scopedCategories, reclaim: reclaim, readings: readings,
+                                                    swap: swap, settings: alertSettings(), recentlyTrashed: recentlyTrashed)
+        categoryEstimates = totals.categories
+        riskSizes = totals.risks
+        diskSummaries = totals.disks
+        lowSpaceAlerts = totals.alerts
+    }
+
+    var scopedCategories: [CleanCategoryResult] {
+        guard let project = reviewingProject else { return categories }
+        let path = CleanupSafety.canonical(project)
+        return categories.filter { $0.id.isBuildCategory }.map { category in
+            CleanCategoryResult(id: category.id, items: category.items.filter {
+                $0.projectRoot.map(CleanupSafety.canonical) == path
+            })
         }
-        let readings = volumeReadings()
-        diskSummaries = CleanDiskSummary.summaries(for: cleanable, readings: readings, freedSize: freedSize(for:))
-        lowSpaceAlerts = CleanLowSpaceAlert.alerts(
-            for: diskSummaries, items: cleanable, readings: readings, settings: alertSettings(),
-            swapUsedBytes: swapUsedBytes, freedSize: { estimatedSize(for: $0) ?? 0 }
-        )
     }
 
-    func size(for risk: CleanRisk) -> Int64 {
-        categories.filter { $0.risk == risk }.reduce(0) { $0 + $1.totalSize }
+    func reviewProject(_ project: URL) {
+        guard !isCleaning else { return }
+        selectedIDs = []
+        reviewingProject = project
+        if !isScanning && (scannedAt == nil || scannedRoots != devRootsStore.load()) {
+            refresh(projectsOnly: true)
+        } else {
+            expandedCategory = scopedCategories.first { !$0.items.isEmpty }?.id
+            updateEstimates()
+        }
+    }
+
+    func refreshProjectInventory() {
+        reviewingProject = nil
+        refresh(projectsOnly: true)
+    }
+
+    func cancelScan() {
+        scanGeneration += 1
+        scanTask?.cancel()
+        isScanning = false
+        selectedIDs = []
+        if scannedAt == nil { categories = [] }
     }
 
     func items(for risk: CleanRisk) -> [CleanCategoryResult] {
-        categories.filter { $0.risk == risk && !$0.items.isEmpty }
+        scopedCategories.filter { $0.risk == risk && !$0.items.isEmpty }
     }
 
     /// Categories a complete scan checked and found empty, in the fixed order. Those it
     /// could not read are reported separately.
     var emptyCategories: [CleanCategoryID] {
         guard scannedAt != nil else { return [] }
-        return categories.filter { $0.items.isEmpty && !unreadableCategories.contains($0.id) }.map(\.id)
+        return scopedCategories.filter { $0.items.isEmpty && !unreadableCategories.contains($0.id) }.map(\.id)
     }
 
     var selectedItems: [CleanItem] {
-        categories.flatMap(\.items).filter { $0.canTrash && selectedIDs.contains($0.url) }
-    }
-
-    var selectedSize: Int64 {
-        selectedItems.reduce(0) { $0 + $1.allocatedSize }
-    }
-
-    var selectedFreedSize: Int64? {
-        hasEstimates ? freedSize(for: selectedItems) : nil
+        guard !isScanning, hasEstimates else { return [] }
+        var seen = Set<URL>()
+        return scopedCategories.flatMap(\.items).filter {
+            selectedIDs.contains($0.url) && $0.canTrash && !unreadableCategories.contains($0.category) && seen.insert($0.url).inserted
+        }
     }
 
     /// Browser clones that are not in use and old enough to remove now.
     var removableClones: [CleanItem] {
-        categories.first { $0.id == .browserCodeSignClones }?.items.filter { $0.codeSignBlock == nil } ?? []
-    }
-
-    var removableClonesFreedSize: Int64? {
-        hasEstimates ? freedSize(for: removableClones) : nil
+        categories.first { $0.id == .browserCodeSignClones }?.items.filter { $0.decision == .permanent } ?? []
     }
 
     /// Permanently removes the listed removable clones after the user confirmed.
     /// Each clone is revalidated and its processes rechecked right before removal.
-    func deleteRemovableClones(readOnly: Bool) async {
-        let urls = removableClones.map(\.url)
-        guard !readOnly, !isScanning, !isCleaning,
+    func deleteRemovableClones(_ confirmed: [CleanItem], readOnly: Bool) async {
+        guard confirmed == removableClones else { return }
+        let urls = confirmed.map(\.url)
+        let previews = Dictionary(uniqueKeysWithValues: confirmed.compactMap { item in
+            item.preview.map { (item.url, $0) }
+        })
+        guard !readOnly, !liveReadOnly(), !isScanning, !isCleaning, hasEstimates,
               !urls.isEmpty, let root = codeSignCloneRoot else { return }
-        await runCloneRemoval(trigger: "manual") { remover in
-            remover.prune(urls, root: root, requireMinimumAge: false)
+        await runCloneRemoval(trigger: "manual") { [liveReadOnly] remover in
+            await remover.prune(urls, root: root, requireMinimumAge: false, previews: previews, isReadOnly: liveReadOnly)
         }
     }
 
     /// Checks hourly while the app runs; removes unused clones older than
     /// 24 hours once a week when the user turned it on.
-    func startCloneSchedule(isReadOnly: @escaping @MainActor () -> Bool) {
+    func startCloneSchedule(isReadOnly: @escaping @MainActor @Sendable () -> Bool) {
+        liveReadOnly = isReadOnly
         guard scheduleTask == nil else { return }
         scheduleTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -227,51 +280,57 @@ final class CleanModel: ObservableObject {
               let root = codeSignCloneRoot, CodeSignCloneSchedule.isDue(lastRun: lastRun, now: now)
         else { return }
         defaults.set(now, forKey: Self.lastAutoDeleteKey)
-        await runCloneRemoval(trigger: "scheduled") { remover in
-            remover.pruneEligible(root: root, requireMinimumAge: true)
+        await runCloneRemoval(trigger: "scheduled") { [liveReadOnly] remover in
+            await remover.pruneEligible(root: root, requireMinimumAge: true, isReadOnly: liveReadOnly)
         }
     }
 
     private func runCloneRemoval(
         trigger: String,
-        _ work: @escaping @Sendable (CodeSignCloneRemover) -> CodeSignClonePruneReport
+        _ work: @escaping @Sendable (CodeSignCloneRemover) async -> CodeSignClonePruneReport
     ) async {
         isDeletingClones = true
-        let report = await Task.detached(priority: .utility) { [cloneRemover] in work(cloneRemover) }.value
-        activityLog.append(CleanupActivityLog.lines(for: report, trigger: trigger))
+        let task = Task.detached(priority: .utility) { [cloneRemover] in await work(cloneRemover) }
+        let report = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        await activityLog.append(CleanupActivityLog.lines(for: report, trigger: trigger))
         cloneReport = report
         isDeletingClones = false
+        if let first = report.removed.first { onCleanup?(first) }
         removeItems(report.removed)
     }
 
-    /// Permanently deletes listed Trash items or snapshots after the user confirmed.
+    /// Permanently deletes one listed Trash item after the user confirmed.
     func deletePermanently(_ items: [CleanItem], readOnly: Bool) async {
-        let listed = Set(categories.lazy.filter { $0.id == .trash || $0.id == .localSnapshots }.flatMap(\.items).map(\.url))
-        let items = items.filter { listed.contains($0.url) }
-        guard !readOnly, !isScanning, !isCleaning, !items.isEmpty else { return }
+        guard !readOnly, !liveReadOnly(), !isScanning, !isCleaning, hasEstimates,
+              items.count == 1, let item = items.first, item.category == .trash, item.decision == .permanent,
+              categories.contains(where: { $0.id == item.category && $0.items.contains(item) }) else { return }
         isDeletingPermanently = true
-        var report = await Task.detached(priority: .userInitiated) { [deleter] in await deleter.delete(items) }.value
+        var report = await deleter.delete(items, isReadOnly: liveReadOnly)
         report.estimatedBytes = reclaim.reclaimableBytes(for: report.removed)
-        activityLog.append(CleanupActivityLog.lines(for: report))
+        await activityLog.append(CleanupActivityLog.lines(for: report))
         deletionReport = report
         isDeletingPermanently = false
+        if let first = report.removed.first { onCleanup?(first) }
         removeItems(report.removed)
     }
 
     /// Runs `command`, one of the item's cleanup commands; its main one by default.
     func runConfirmedCleanup(_ item: CleanItem, command: CacheCleanup? = nil, readOnly: Bool) async {
         guard !readOnly, !isScanning, !isCleaning,
-              let command = command ?? item.cleanupCommand, availableCommands.contains(command),
+              let command = command ?? (item.cleanupCommand == .uv ? .uvPrune : item.cleanupCommand),
+              let preview = item.nativePreview?.forCommand(command),
+              !liveReadOnly(), hasEstimates, item.decision == .native,
               categories.contains(where: { $0.items.contains(item) }) else { return }
         runningCommand = command
         cleanupResult = nil
-        let task = Task.detached(priority: .userInitiated) { [executor] in
-            await executor.execute(item, command: command)
+        let task = Task.detached(priority: .userInitiated) { [executor, liveReadOnly] in
+            await executor.execute(item, command: command, preview: preview, isReadOnly: liveReadOnly)
         }
         cleanupTask = task
-        let result = await task.value
+        let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         cleanupResult = result
-        activityLog.append([CleanupActivityLog.line(for: command, at: item.url, result: result)])
+        if case .completed = result { onCleanup?(item.url) }
+        await activityLog.append([CleanupActivityLog.line(for: command, result: result)])
         cleanupTask = nil
         runningCommand = nil
         // Nothing ran, so the results still hold.
@@ -287,17 +346,30 @@ final class CleanModel: ObservableObject {
     /// as soon as it is final.
     func refresh() {
         guard !isCleaning else { return }
+        reviewingProject = nil
+        refresh(projectsOnly: false)
+    }
+
+    private func refresh(projectsOnly: Bool) {
+        guard !isCleaning else { return }
         scanTask?.cancel()
         scanGeneration += 1
         let generation = scanGeneration
         isScanning = true
+        examinedItemCount = 0
+        selectedIDs = []
         let devRoots = devRootsStore.load()
         let cloneRoot = codeSignCloneRoot
         let showsPartialResults = !hasEstimates
-        scanTask = Task { [weak self, scan] in
+        var inventoryOnly = projectsOnly
+        #if DEBUG
+        if useFixtureScan { inventoryOnly = false }
+        #endif
+        scanTask = Task { [weak self, scan, executor] in
             let model = self
             let progress: @Sendable (Int) -> Void = { count in
                 Task { @MainActor in
+                    guard model?.scanGeneration == generation, model?.isScanning == true else { return }
                     model?.examinedItemCount = count
                 }
             }
@@ -306,10 +378,22 @@ final class CleanModel: ObservableObject {
                     model?.showPartial(category, generation: generation)
                 }
             }
-            let result = try? await scan(devRoots, cloneRoot, progress, showsPartialResults ? onCategory : nil)
+            let result: CleanScanResult?
+            if inventoryOnly {
+                result = try? await CleanScanner.projectInventory(roots: devRoots, progress: progress)
+            } else {
+                result = try? await scan(devRoots, cloneRoot, progress, showsPartialResults ? onCategory : nil)
+            }
             guard let self, !Task.isCancelled else { return }
             if let result {
-                apply(result)
+                let prepared = await Self.prepare(result, executor: executor)
+                let (capacity, totals) = await Self.summarize(prepared, volumes: volumeReadings,
+                                                              swap: swapUsedBytes, settings: alertSettings())
+                guard !Task.isCancelled, generation == scanGeneration else { return }
+                self.projectsOnly = projectsOnly
+                scannedRoots = devRoots
+                apply(prepared, capacity: capacity, estimates: reviewingProject == nil ? totals : nil)
+                if reviewingProject != nil { expandedCategory = scopedCategories.first { !$0.items.isEmpty }?.id }
             }
             self.isScanning = false
         }
@@ -325,19 +409,52 @@ final class CleanModel: ObservableObject {
         }
     }
 
+    @concurrent nonisolated private static func prepare(
+        _ result: CleanScanResult, executor: CacheCleanupExecutor
+    ) async -> CleanScanResult {
+        let categories = result.categories.map { category in
+            CleanCategoryResult(id: category.id, items: category.items.map { item in
+                guard !Task.isCancelled, let command = item.cleanupCommand, !item.verificationFailed else { return item }
+                var checked = item
+                checked.nativePreview = executor.preview(item, command: command)
+                return checked
+            })
+        }
+        return CleanScanResult(categories: categories, runningBuildTools: result.runningBuildTools,
+                               reclaim: result.reclaim, unreadable: result.unreadable, runningBrowsers: result.runningBrowsers,
+                               archiveReview: result.archiveReview)
+    }
+
+    @concurrent nonisolated private static func summarize(
+        _ result: CleanScanResult, volumes: @Sendable () -> [VolumeSpaceReading],
+        swap: @Sendable () -> Int64?, settings: LowSpaceAlertSettings
+    ) async -> (([VolumeSpaceReading], Int64?), CleanScanEstimates) {
+        let capacity = (volumes(), swap())
+        let totals = CleanScanEstimates(result.categories, reclaim: result.reclaim, readings: capacity.0,
+                                        swap: capacity.1, settings: settings)
+        return (capacity, totals)
+    }
+
+    #if SWIFT_PACKAGE
     func apply(_ result: CleanScanResult) {
-        let commands = Set(result.categories.flatMap(\.items).flatMap(\.cleanupCommands))
-        availableCommands = commands.filter { executor.resolve($0) != nil }
+        apply(result, capacity: (volumeReadings(), swapUsedBytes()))
+    }
+    #endif
+
+    private func apply(_ result: CleanScanResult, capacity: ([VolumeSpaceReading], Int64?),
+                       estimates: CleanScanEstimates? = nil) {
+        (readings, swap) = capacity
+        recentlyTrashed = []
+        archiveReview = result.archiveReview
         categories = result.categories
         reclaim = result.reclaim
         runningBuildTools = result.runningBuildTools
         runningBrowsers = result.runningBrowsers
         unreadableCategories = result.unreadable
         scannedAt = Date()
-        updateEstimates()
+        updateEstimates(estimates)
         visibleRowLimit = Self.rowPageSize
-        let live = Set(result.categories.flatMap(\.items).filter(\.canTrash).map(\.url))
-        selectedIDs.formIntersection(live)
+        selectedIDs = []
     }
 
     /// The first `visibleRowLimit` items of `category`, in scanner order.
@@ -356,25 +473,33 @@ final class CleanModel: ObservableObject {
     func toggleSelection(_ url: URL) {
         if selectedIDs.contains(url) {
             selectedIDs.remove(url)
-        } else {
+        } else if !isScanning, hasEstimates,
+                  let item = scopedCategories.lazy.flatMap(\.items).first(where: { $0.url == url && $0.canTrash }) {
+            if item.requiresSeparateReview || selectedItems.contains(where: \.requiresSeparateReview) {
+                selectedIDs = []
+            }
             selectedIDs.insert(url)
         }
     }
 
     func selectAll(in category: CleanCategoryID) {
-        guard let result = categories.first(where: { $0.id == category }) else { return }
-        selectedIDs.formUnion(result.items.filter(\.canBulkSelect).map(\.url))
+        guard !isScanning, hasEstimates, !unreadableCategories.contains(category),
+              let result = scopedCategories.first(where: { $0.id == category }) else { return }
+        setSelection(true, for: result.items.filter(\.canBulkSelect).map(\.url))
     }
 
     func clearSelection(in category: CleanCategoryID) {
-        guard let result = categories.first(where: { $0.id == category }) else { return }
+        guard let result = scopedCategories.first(where: { $0.id == category }) else { return }
         selectedIDs.subtract(result.items.map(\.url))
     }
 
     /// Selects or deselects an explicit set of items (used by project grouping).
     func setSelection(_ selected: Bool, for urls: [URL]) {
         if selected {
-            selectedIDs.formUnion(urls)
+            guard !isScanning, hasEstimates else { return }
+            if !urls.isEmpty && selectedItems.contains(where: \.requiresSeparateReview) { selectedIDs = [] }
+            let candidates = Set(urls)
+            selectedIDs.formUnion(scopedCategories.flatMap(\.items).filter { candidates.contains($0.url) && $0.canBulkSelect }.map(\.url))
         } else {
             selectedIDs.subtract(urls)
         }
@@ -385,8 +510,7 @@ final class CleanModel: ObservableObject {
     }
 
     /// Logs items the user moved to the Trash, then drops them from the results.
-    func recordMovedToTrash(_ urls: [URL], requested: Int? = nil) {
-        failedTrashCount = max(0, (requested ?? urls.count) - urls.count)
+    func recordMovedToTrash(_ urls: [URL]) async {
         guard !urls.isEmpty else { return }
         let moved = Set(urls)
         var sizes: [URL: Int64] = [:]
@@ -394,7 +518,8 @@ final class CleanModel: ObservableObject {
             sizes[item.url] = item.allocatedSize
         }
         let bytes = sizes.values.reduce(0, +)
-        activityLog.append(CleanupActivityLog.lines(forTrashed: urls, bytes: bytes))
+        await activityLog.append(CleanupActivityLog.lines(forTrashed: urls, bytes: bytes))
+        recentlyTrashed.append(contentsOf: urls)
         removeItems(urls)
     }
 

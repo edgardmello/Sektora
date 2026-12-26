@@ -2,18 +2,20 @@ import SwiftUI
 
 /// Shows what AI tools cost this Mac: disk usage by tool and model, live
 /// memory/CPU/GPU pressure, local servers, and every running AI process
-/// (tools and MCP servers). Reclaimable caches and models can be selected
+/// (tools and MCP servers). Verified idle caches can be selected
 /// and moved to the Trash (recoverable); application data is never cleanable.
 struct AIUsageView: View {
     @ObservedObject var model: AIUsageModel
+    var isReadOnly = false
     let revealInFinder: (URL) -> Void
     let scanFolder: (URL) -> Void
-    let trash: ([AIUsageLocation]) async -> [URL]
+    let trash: ([AIUsageLocation]) async -> ToolTrashExecutor.Report
     let close: () -> Void
 
     @State private var runningFilter: RunningFilter = .all
+    @State private var confirmedItems: [AIUsageLocation] = []
     @State private var isConfirmingTrash = false
-    @State private var isMovingToTrash = false
+    @StateObject private var move = ToolTrashProgress()
 
     enum RunningFilter: String, CaseIterable, Identifiable {
         case all
@@ -36,6 +38,7 @@ struct AIUsageView: View {
             header
             Divider()
             content
+            ToolTrashStatus(move: move)
             if let snapshot = model.snapshot, !AIUsageCleanup.reclaimableLocations(of: snapshot).isEmpty {
                 Divider()
                 footer
@@ -57,7 +60,7 @@ struct AIUsageView: View {
         } message: {
             Text(
                 String(
-                    format: String(localized: "%@ will be moved to the Trash. Models must be downloaded again; you can restore them from the Trash.", comment: "Confirmation message for trashing selected AI caches/models."),
+                    format: String(localized: "%@ will be moved to the Trash. You can restore them from there.", comment: "Confirmation message for trashing selected AI caches/models."),
                     RadixFormatters.size(model.selectedSize)
                 )
             )
@@ -72,7 +75,7 @@ struct AIUsageView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(WorkspaceTool.aiUsage.title)
                     .font(.headline)
-                Text(WorkspaceTool.aiUsage.subtitle)
+                Text(model.snapshot?.isIncomplete == true ? String(localized: "Scan incomplete") : WorkspaceTool.aiUsage.subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -82,13 +85,17 @@ struct AIUsageView: View {
                     .font(.title3.monospacedDigit())
                     .fontWeight(.semibold)
             }
-            Button {
-                model.refresh()
-            } label: {
-                Image(systemName: "arrow.clockwise")
+            if model.isScanning {
+                Button(String(localized: "Cancel")) { model.cancelScan() }
+            } else {
+                Button {
+                    model.refresh()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help(String(localized: "Rescan AI tool storage", comment: "Tooltip for the AI usage refresh button."))
+                .disabled(move.running)
             }
-            .disabled(model.isScanning)
-            .help(String(localized: "Rescan AI tool storage", comment: "Tooltip for the AI usage refresh button."))
 
             Button(action: close) {
                 Image(systemName: "xmark")
@@ -135,9 +142,11 @@ struct AIUsageView: View {
     // MARK: - Metric cards
 
     private func metricsRow(snapshot: AIUsageSnapshot) -> some View {
-        HStack(spacing: 10) {
+        let candidates = AIUsageCleanup.reclaimableLocations(of: snapshot)
+        let recovery = snapshot.reclaim.estimate(for: candidates.map(\.url))
+        return HStack(spacing: 10) {
             metricCard(
-                label: String(localized: "On Disk", comment: "AI metric card: total disk space used by AI tools."),
+                label: String(localized: "Allocated"),
                 value: RadixFormatters.size(snapshot.totalAllocatedSize),
                 detail: String(
                     format: String(localized: "%@ models · %@ cache", comment: "AI disk metric detail. First %@ is models size, second %@ is cache size."),
@@ -147,9 +156,10 @@ struct AIUsageView: View {
                 )
             )
             metricCard(
-                label: String(localized: "Reclaimable", comment: "AI metric card: space that can be freed by trashing caches and models."),
-                value: RadixFormatters.size(AIUsageCleanup.reclaimableSize(of: snapshot)),
-                detail: String(localized: "Caches + models", comment: "AI reclaimable metric detail: what counts toward reclaimable space.")
+                label: String(localized: "Estimated recovery"),
+                value: RadixFormatters.size(recovery.bytes),
+                detail: snapshot.isIncomplete || recovery.isPartial
+                    ? String(localized: "Partial estimate") : String(localized: "Caches")
             )
             metricCard(
                 label: String(localized: "Memory Now", comment: "AI metric card: resident memory of running AI processes."),
@@ -248,17 +258,10 @@ struct AIUsageView: View {
                 model.selectAllCaches()
             }
             .font(.callout)
+            .disabled(model.isScanning || move.running || model.snapshot.map { AIUsageCleanup.reclaimableLocations(of: $0).isEmpty } != false)
             if !model.selectedLocations.isEmpty {
-                Text(
-                    String(
-                        format: String(localized: "%lld selected · %@", comment: "Selection summary: count and total size."),
-                        model.selectedLocations.count, RadixFormatters.size(model.selectedSize)
-                    )
-                )
-                .font(.callout.monospacedDigit())
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(.quaternary, in: Capsule())
+                CleanupSelectionSummary(count: model.selectedLocations.count, allocated: model.selectedSize,
+                                        recovery: model.selectedRecovery)
             }
             Spacer()
             Button(String(localized: "Clear", comment: "Button to clear the large files selection.")) {
@@ -266,16 +269,18 @@ struct AIUsageView: View {
             }
             .disabled(model.selectedLocations.isEmpty)
             Button {
+                confirmedItems = model.trashableSelection
                 isConfirmingTrash = true
             } label: {
-                if isMovingToTrash {
+                if move.running {
                     ProgressView()
                         .controlSize(.small)
                 } else {
                     Label(String(localized: "Move to Trash", comment: "Confirm button for trashing selected large files."), systemImage: "trash")
                 }
             }
-            .disabled(model.trashableSelection.isEmpty || isMovingToTrash)
+            .disabled(model.trashableSelection.isEmpty || move.running)
+            .disabled(isReadOnly || model.isScanning)
             .keyboardShortcut(.delete, modifiers: [])
         }
         .padding(.horizontal, 16)
@@ -283,14 +288,14 @@ struct AIUsageView: View {
     }
 
     private func moveToTrash() {
+        guard !isReadOnly, !model.isScanning, confirmedItems == model.trashableSelection else { return }
         let locations = model.trashableSelection
         guard !locations.isEmpty else { return }
-        isMovingToTrash = true
-        Task {
-            _ = await trash(locations)
+        move.run {
+            let report = await trash(locations)
             model.clearSelection()
             model.refresh()
-            isMovingToTrash = false
+            return report
         }
     }
 
@@ -420,7 +425,7 @@ private struct AIToolUsageCard: View {
 
             ForEach(usage.locations) { location in
                 HStack(spacing: 8) {
-                    if AIUsageCleanup.isCleanable(location.category) {
+                    if canSelect(location) {
                         Toggle(
                             isOn: Binding(
                                 get: { isSelected(location.url) },
@@ -431,12 +436,14 @@ private struct AIToolUsageCard: View {
                         }
                         .toggleStyle(.checkbox)
                         .labelsHidden()
-                        .disabled(!canSelect(location))
-                        .help(
-                            canSelect(location)
-                                ? String(localized: "Select to move to the Trash", comment: "Tooltip for an AI location cleanup checkbox.")
-                                : String(localized: "Models can't be removed while the tool is running. Quit it first.", comment: "Tooltip explaining why a running tool's models cannot be trashed.")
-                        )
+                        .accessibilityLabel(location.url.path)
+                        .help(String(localized: "Select to move to the Trash"))
+                    } else {
+                        let reason = location.isIncomplete ? String(localized: "Scan incomplete")
+                            : usage.isRunning && location.preview != nil
+                                ? String(localized: "Tool active or status unknown") : String(localized: "Protected data")
+                        Image(systemName: "lock").foregroundStyle(.secondary)
+                            .help(reason).accessibilityLabel(reason)
                     }
                     Text(location.category.title)
                         .font(.caption)
